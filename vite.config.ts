@@ -27,6 +27,21 @@ export default defineConfig(() => {
           }
         },
       },
+      {
+        name: 'resolve-og-urls',
+        transformIndexHtml(html: string, ctx) {
+          // Leave placeholders intact in production build when server.mjs resolves them per request;
+          // during dev or if RENDER_EXTERNAL_URL is set without server.mjs, fall back cleanly.
+          const isBuild = !ctx.server;
+          if (isBuild) {
+            return html;
+          }
+          const base = (process.env.APP_URL || '').replace(/\/$/, '');
+          return html
+            .replace(/__OG_IMAGE_URL__/g, base ? `${base}/og-santa-v3.jpg` : '/og-santa-v3.jpg')
+            .replace(/__OG_PAGE_URL__/g, base ? `${base}/` : '/');
+        },
+      },
     ],
     // Pre-bundle pre-installed React hook libraries at boot so lazy discovery
     // with HMR disabled cannot split React across mismatched .vite/deps hashes.
