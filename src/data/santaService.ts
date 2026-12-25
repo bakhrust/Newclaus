@@ -72,7 +72,7 @@ export async function loadPlayerProfile(playerId: string): Promise<PlayerProfile
     return {
       playerId: String(d.playerId ?? playerId),
       name: sanitizeName(String(d.name ?? '')),
-      countryId: isValidCountryCode(String(d.countryId ?? '')) ? String(d.countryId) : 'DE',
+      countryId: isValidCountryCode(String(d.countryId ?? '')) ? String(d.countryId) : 'US',
       totalTaps: clampNonNegInt(Number(d.totalTaps ?? 0)),
       bestCombo: clampNonNegInt(Number(d.bestCombo ?? 0), 100_000),
     };
@@ -83,8 +83,8 @@ export async function loadPlayerProfile(playerId: string): Promise<PlayerProfile
 
 export async function upsertPlayerProfile(profile: PlayerProfile): Promise<PlayerProfile> {
   const path = `players/${profile.playerId}`;
-  const cleanName = sanitizeName(profile.name) || 'Санта-фанат';
-  const cleanCountry = isValidCountryCode(profile.countryId) ? profile.countryId : 'DE';
+  const cleanName = sanitizeName(profile.name) || 'Santa Fan';
+  const cleanCountry = isValidCountryCode(profile.countryId) ? profile.countryId : 'US';
   const safeTaps = clampNonNegInt(profile.totalTaps);
   const safeCombo = clampNonNegInt(profile.bestCombo, 100_000);
 
@@ -228,7 +228,7 @@ export async function flushVotesBatch(params: {
     };
   }
 
-  const cleanName = sanitizeName(playerName) || 'Санта-фанат';
+  const cleanName = sanitizeName(playerName) || 'Santa Fan';
   const safeCombo = clampNonNegInt(bestCombo, 100_000);
 
   try {
@@ -392,7 +392,7 @@ export function subscribeCountryChat(
         msgs.push({
           id: docSnap.id,
           playerId: String(d.playerId ?? ''),
-          authorName: String(d.authorName ?? 'Игрок'),
+          authorName: String(d.authorName ?? 'Player'),
           countryId: String(d.countryId ?? countryId),
           text: String(d.text ?? ''),
           createdAtMs: toMs(d.createdAt as Timestamp | undefined),
@@ -420,7 +420,7 @@ export async function sendCountryChatMessage(params: {
 }): Promise<void> {
   const { countryId, playerId, authorName } = params;
   const cleanText = sanitizeChatText(params.text);
-  const cleanAuthor = sanitizeName(authorName) || 'Санта-фанат';
+  const cleanAuthor = sanitizeName(authorName) || 'Santa Fan';
   if (!isValidCountryCode(countryId) || !cleanText) return;
 
   const path = `countryChats/${countryId}/messages`;

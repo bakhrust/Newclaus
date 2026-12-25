@@ -644,7 +644,7 @@ export function WorldMapCanvas({
             {hovered.country.flag} {hovered.country.name}
           </div>
           <div className="mt-0.5 flex items-center gap-2 text-[11px] text-[#92abc4] tabular-nums">
-            <span>{formatCount(hovered.country.votes)} гол.</span>
+            <span>{formatCount(hovered.country.votes)} votes</span>
             <span>·</span>
             <span>{formatDuration(hovered.country.holdSec)}</span>
           </div>

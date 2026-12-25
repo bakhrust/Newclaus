@@ -28,7 +28,7 @@ test('countries dataset covers all 199 countries with valid unique ISO-2 codes',
     assert.ok(c.lon >= -180 && c.lon <= 180, `${c.id} lon out of range`);
     assert.ok(c.lat >= -90 && c.lat <= 90, `${c.id} lat out of range`);
   }
-  assert.ok(seen.has('RU'));
+  assert.ok(seen.has('US'));
   assert.ok(seen.has('PE'));
   assert.ok(seen.has('FJ'));
   assert.ok(seen.has('IS'));
@@ -72,7 +72,7 @@ test('rankCountries sorts by live holdSec then votes', () => {
       prevLeaderId: 'DE',
       flightsCount: 3,
     },
-    101_000, // FR has held for 100s -> total 110s
+    101_000,
   );
   assert.equal(ranked[0].id, 'FR');
   assert.equal(ranked[0].holdSec, 110);
@@ -81,21 +81,21 @@ test('rankCountries sorts by live holdSec then votes', () => {
   assert.equal(calcLiveHoldSec(50, false, 1000, 101_000), 50);
 });
 
-test('filterCountries matches Russian names and ISO codes case-insensitively', () => {
+test('filterCountries matches English names and ISO codes case-insensitively', () => {
   const ranked = rankCountries(COUNTRIES, new Map(), null, 0);
-  assert.ok(filterCountries(ranked, 'перу').some((c) => c.id === 'PE'));
+  assert.ok(filterCountries(ranked, 'peru').some((c) => c.id === 'PE'));
   assert.ok(filterCountries(ranked, 'fj').some((c) => c.id === 'FJ'));
-  assert.ok(filterCountries(ranked, 'исландия').some((c) => c.id === 'IS'));
-  assert.equal(filterCountries(ranked, 'несуществующаястрана').length, 0);
+  assert.ok(filterCountries(ranked, 'iceland').some((c) => c.id === 'IS'));
+  assert.equal(filterCountries(ranked, 'nonexistentcountry').length, 0);
 });
 
 test('formatting, sanitization, playerId, and report generation work properly', () => {
   assert.equal(formatDuration(0), '00:00');
   assert.equal(formatDuration(65), '01:05');
   assert.equal(formatDuration(3661), '1:01:01');
-  assert.equal(sanitizeName('  Артём   Санта  '), 'Артём Санта');
+  assert.equal(sanitizeName('  Alex   Santa  '), 'Alex Santa');
   assert.equal(sanitizeName('A'.repeat(40)).length, 24);
-  assert.equal(sanitizeChatText('  Привет!  '), 'Привет!');
+  assert.equal(sanitizeChatText('  Hello!  '), 'Hello!');
   assert.equal(sanitizeChatText('x'.repeat(300)).length, 240);
   const pid = generatePlayerId();
   assert.match(pid, /^[a-zA-Z0-9_-]{8,64}$/);
@@ -111,11 +111,11 @@ test('formatting, sanitization, playerId, and report generation work properly', 
     currentReignSec: 120,
     top5: ranked.slice(0, 5),
     flightsCount: 4,
-    playerName: 'Артём',
+    playerName: 'Alex',
     playerCountry: ranked[0],
     playerTaps: 42,
   });
-  assert.ok(report.includes('Германия'));
-  assert.ok(report.includes('Артём'));
+  assert.ok(report.includes('Germany'));
+  assert.ok(report.includes('Alex'));
   assert.ok(report.includes('02:00'));
 });

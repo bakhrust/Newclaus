@@ -16,7 +16,7 @@ interface CountryChatProps {
 function formatMessageTime(ms: number): string {
   const d = new Date(ms);
   if (Number.isNaN(d.getTime())) return '';
-  return d.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+  return d.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: false });
 }
 
 export function CountryChat({
@@ -55,7 +55,7 @@ export function CountryChat({
       setDraft('');
       stickBottomRef.current = true;
     } catch {
-      setLocalError('Не удалось отправить сообщение. Попробуйте ещё раз.');
+      setLocalError('Failed to send message. Please try again.');
     } finally {
       setSending(false);
     }
@@ -68,10 +68,10 @@ export function CountryChat({
           <span className="text-base leading-none">{country.flag}</span>
           <div className="min-w-0">
             <div className="truncate text-xs font-semibold text-[#edf4fc]">
-              Чат: {country.name}
+              Chat: {country.name}
             </div>
             <div className="text-[10px] text-[#7f98b2]">
-              Автоочистка: хранятся последние {MAX_CHAT_MESSAGES}
+              Auto-pruned: latest {MAX_CHAT_MESSAGES} messages kept
             </div>
           </div>
         </div>
@@ -90,7 +90,7 @@ export function CountryChat({
       >
         {loading ? (
           <div className="flex h-full items-center justify-center text-xs text-[#7f98b2]">
-            Загрузка чата…
+            Loading chat…
           </div>
         ) : errorText ? (
           <div className="flex h-full items-center justify-center px-4 text-center text-xs text-[#f08b8b]">
@@ -99,7 +99,7 @@ export function CountryChat({
         ) : messages.length === 0 ? (
           <div className="flex h-full flex-col items-center justify-center gap-2 px-4 text-center text-xs text-[#7f98b2]">
             <MessageCircle className="h-6 w-6 opacity-45" />
-            <span>В чате «{country.name}» пока тихо. Напишите первым!</span>
+            <span>No messages in {country.name} yet. Be the first to say hi!</span>
           </div>
         ) : (
           messages.map((msg) => {
@@ -147,8 +147,8 @@ export function CountryChat({
             value={draft}
             maxLength={MAX_CHAT_TEXT_LENGTH}
             onChange={(e) => setDraft(e.target.value)}
-            placeholder={`Сообщение в чат ${country.name}…`}
-            aria-label="Текст сообщения"
+            placeholder={`Message ${country.name} chat…`}
+            aria-label="Message text"
             className="w-full rounded-xl border border-white/12 bg-[#07111d]/85 py-2.5 pr-12 pl-3 text-sm text-[#edf4fc] placeholder-[#6c859e] outline-none transition focus:border-[#3fb593]/65"
           />
           {draft.length > MAX_CHAT_TEXT_LENGTH - 50 && (
@@ -160,7 +160,7 @@ export function CountryChat({
         <button
           type="submit"
           disabled={!sanitizeChatText(draft) || sending}
-          aria-label="Отправить сообщение"
+          aria-label="Send message"
           className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#3fb593] text-[#06141a] transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-40"
         >
           <Send className="h-4 w-4" />

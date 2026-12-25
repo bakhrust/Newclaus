@@ -36,15 +36,15 @@ export function CountryPicker({ rankedCountries, selectedId, onSelect }: Country
           type="text"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder="Поиск из 199 стран (напр. Перу, Фиджи, IS)..."
-          aria-label="Поиск страны"
+          placeholder="Search 199 countries (e.g. Peru, Fiji, IS)..."
+          aria-label="Search country"
           className="w-full rounded-xl border border-white/12 bg-[#07111d]/80 py-2 pr-9 pl-9 text-sm text-[#edf4fc] placeholder-[#6c859e] outline-none transition focus:border-[#f4c152]/65"
         />
         {query && (
           <button
             type="button"
             onClick={() => setQuery('')}
-            aria-label="Очистить поиск"
+            aria-label="Clear search"
             className="absolute top-1/2 right-2.5 -translate-y-1/2 rounded p-0.5 text-[#92abc4] hover:text-white"
           >
             <X className="h-4 w-4" />
@@ -53,14 +53,14 @@ export function CountryPicker({ rankedCountries, selectedId, onSelect }: Country
       </div>
 
       <div className="flex items-center justify-between px-1 text-[11px] text-[#92abc4]">
-        <span>Найдено: {filtered.length}</span>
-        <span>Рейтинг по удержанию</span>
+        <span>Showing: {filtered.length}</span>
+        <span>Ranked by hold time</span>
       </div>
 
       <div className="thin-scroll min-h-0 flex-1 space-y-1 overflow-y-auto pr-1">
         {filtered.length === 0 ? (
           <div className="py-10 text-center text-sm text-[#92abc4]">
-            Страна не найдена. Попробуйте другое название или код.
+            No country found. Try another name or ISO code.
           </div>
         ) : (
           filtered.map((country) => {
@@ -94,7 +94,7 @@ export function CountryPicker({ rankedCountries, selectedId, onSelect }: Country
                       )}
                     </div>
                     <div className="text-[11px] text-[#7f98b2] tabular-nums">
-                      {country.id} · {formatCount(country.votes)} гол.
+                      {country.id} · {formatCount(country.votes)} votes
                     </div>
                   </div>
                 </div>

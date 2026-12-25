@@ -26,7 +26,7 @@ import { CountryChat } from './components/CountryChat.tsx';
 import { CountryPicker } from './components/CountryPicker.tsx';
 import { LandingScreen } from './components/LandingScreen.tsx';
 import { WorldMapCanvas } from './components/WorldMapCanvas.tsx';
-import { COUNTRIES, DEFAULT_COUNTRY_ID, getCountryById } from './data/countries.ts';
+import { COUNTRIES, COUNTRY_MAP, DEFAULT_COUNTRY_ID, getCountryById } from './data/countries.ts';
 import {
   flushVotesBatch,
   loadPlayerProfile,
@@ -80,9 +80,10 @@ function writeStorage(key: string, value: string): void {
 
 function getInitialCountryId(): string {
   const saved = readStorage(LS_COUNTRY_ID);
-  if (saved && isValidCountryCode(saved)) return saved;
-  if (typeof navigator !== 'undefined' && navigator.language?.toLowerCase().startsWith('ru')) {
-    return 'RU';
+  if (saved && isValidCountryCode(saved) && COUNTRY_MAP.has(saved)) return saved;
+  if (typeof navigator !== 'undefined' && navigator.language) {
+    const region = navigator.language.split('-')[1]?.toUpperCase();
+    if (region && COUNTRY_MAP.has(region)) return region;
   }
   return DEFAULT_COUNTRY_ID;
 }
@@ -102,16 +103,16 @@ class ErrorBoundary extends Component<{ children: ReactNode }, { hasError: boole
     if (this.state.hasError) {
       return (
         <div className="map-backdrop flex min-h-screen flex-col items-center justify-center p-6 text-center text-[#edf4fc]">
-          <h1 className="text-xl font-bold">Произошла ошибка интерфейса</h1>
+          <h1 className="text-xl font-bold">Something went wrong</h1>
           <p className="mt-2 max-w-sm text-sm text-[#92abc4]">
-            Перезагрузите страницу — ваш профиль и прогресс сохранены в базе данных.
+            Reload the page — your profile and progress are safely saved in the database.
           </p>
           <button
             type="button"
             onClick={() => window.location.reload()}
             className="santa-tap-btn mt-5 rounded-xl px-6 py-2.5 text-sm font-bold text-white"
           >
-            Обновить
+            Reload
           </button>
         </div>
       );
@@ -208,7 +209,7 @@ function GlobalSantaApp() {
       })
       .catch(() => {
         if (!active) return;
-        setEnterError('Не удалось подключить анонимный вход Firebase. Попробуйте обновить страницу.');
+        setEnterError('Could not connect Firebase anonymous sign-in. Please refresh the page.');
       });
     return () => {
       active = false;
@@ -261,13 +262,13 @@ function GlobalSantaApp() {
             });
             sound.takeover();
             const winner = getCountryById(nextMeta.leaderId);
-            showToast(`Санта летит в ${winner.flag} ${winner.name}!`);
+            showToast(`Santa is flying to ${winner.flag} ${winner.name}!`);
           }
           lastLeaderRef.current = nextMeta.leaderId;
         }
       },
       () => {
-        setDbError('Потеряна связь с сервером игры. Попробуйте обновить страницу.');
+        setDbError('Lost connection to the game server. Try refreshing the page.');
       },
     );
 
@@ -277,7 +278,7 @@ function GlobalSantaApp() {
         setServerStats(nextMap);
       },
       () => {
-        setDbError('Не удалось загрузить рейтинг стран.');
+        setDbError('Failed to load country leaderboard.');
       },
     );
 
@@ -300,7 +301,7 @@ function GlobalSantaApp() {
       },
       () => {
         setChatLoading(false);
-        setChatError('Не удалось загрузить чат страны.');
+        setChatError('Failed to load country chat.');
       },
     );
     return unsub;
@@ -373,7 +374,7 @@ function GlobalSantaApp() {
         const res = await flushVotesBatch({
           countryId: cid,
           playerId,
-          playerName: playerNameRef.current || 'Санта-фанат',
+          playerName: playerNameRef.current || 'Santa Fan',
           deltaVotes: delta,
           bestCombo: bestComboRef.current,
         });
@@ -386,12 +387,11 @@ function GlobalSantaApp() {
         }
       }
     } catch {
-      // Return unsent taps back into buffer so nothing is lost on transient error
       for (const [cid, delta] of snapshot) {
         pendingRef.current[cid] = (pendingRef.current[cid] ?? 0) + delta;
       }
       setPendingByCountry({ ...pendingRef.current });
-      showToast('Не удалось синхронизировать тапы. Повторим автоматически.');
+      showToast('Sync failed — retrying automatically.');
     } finally {
       flushingRef.current = false;
       const stillPending = Object.values(pendingRef.current).some((v) => v > 0);
@@ -480,8 +480,8 @@ function GlobalSantaApp() {
     } catch (err) {
       const msg = err instanceof Error ? err.message : '';
       const friendly = msg.includes('Missing or insufficient permissions')
-        ? 'База данных отклонила доступ (проверьте кнопку Publish на вкладке Security → Rules в Firebase Console).'
-        : 'Не удалось сохранить профиль. Попробуйте ещё раз.';
+        ? 'Database rejected access. Check Firestore security rules in Firebase Console.'
+        : 'Could not save your profile. Please try again.';
       setEnterError(friendly);
     } finally {
       setEntering(false);
@@ -511,7 +511,7 @@ function GlobalSantaApp() {
           triggeredTurbo = true;
           setTurboUntilMs(now + TURBO_DURATION_MS);
           sound.turbo();
-          showToast('ТУРБО ×5 на 6 секунд!');
+          showToast('TURBO ×5 for 6 seconds!');
           return 0;
         }
         return next;
@@ -569,7 +569,7 @@ function GlobalSantaApp() {
       currentReignSec,
       top5,
       flightsCount: santaState?.flightsCount ?? 0,
-      playerName: playerName || 'Санта-фанат',
+      playerName: playerName || 'Santa Fan',
       playerCountry: selectedCountry,
       playerTaps: savedTaps + pendingTotal,
     });
@@ -586,7 +586,7 @@ function GlobalSantaApp() {
       document.body.removeChild(ta);
     }
     setCopied(true);
-    showToast('Отчёт скопирован для чата!');
+    showToast('Report copied for chat!');
     window.setTimeout(() => setCopied(false), 1800);
   };
 
@@ -594,7 +594,7 @@ function GlobalSantaApp() {
     await sendCountryChatMessage({
       countryId: selectedCountryId,
       playerId,
-      authorName: playerName || 'Санта-фанат',
+      authorName: playerName || 'Santa Fan',
       text,
     });
     sound.chatPop();
@@ -616,9 +616,9 @@ function GlobalSantaApp() {
       playerNameRef.current = updated.name;
       writeStorage(LS_PLAYER_NAME, updated.name);
       setNameModalOpen(false);
-      showToast(`Имя обновлено: ${updated.name}`);
+      showToast(`Name updated: ${updated.name}`);
     } catch {
-      showToast('Не удалось обновить имя.');
+      showToast('Could not update name.');
     }
   };
 
@@ -650,13 +650,13 @@ function GlobalSantaApp() {
               type="button"
               onClick={() => setEntered(false)}
               className="flex items-center gap-2 text-left transition hover:opacity-90"
-              title="На главную"
+              title="Back to home"
             >
               <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-gradient-to-br from-[#e04848] to-[#f4c152] text-sm shadow-lg">
                 🎅
               </span>
               <span className="hidden text-sm font-extrabold tracking-tight sm:inline">
-                Глобальный <span className="text-[#f4c152]">Санта</span>
+                Global <span className="text-[#f4c152]">Santa</span>
               </span>
             </button>
 
@@ -673,11 +673,11 @@ function GlobalSantaApp() {
                       </span>
                     </>
                   ) : (
-                    <span>Ждём лидера</span>
+                    <span>Waiting for leader</span>
                   )}
                 </div>
                 <div className="text-[10px] text-[#8ea8c2]">
-                  {leaderCountry ? 'Держит Санту · защита +10%' : 'Станьте первой страной!'}
+                  {leaderCountry ? 'Holding Santa · +10% shield' : 'Be the first country!'}
                 </div>
               </div>
               <div className="rounded-lg border border-[#f4c152]/35 bg-[#f4c152]/12 px-2 py-1 text-xs font-bold text-[#ffe192] tabular-nums sm:text-sm">
@@ -690,7 +690,7 @@ function GlobalSantaApp() {
           <div className="thin-scroll flex max-w-full items-center gap-1.5 overflow-x-auto pb-0.5">
             <span className="mr-0.5 hidden shrink-0 items-center gap-1 text-[10px] font-semibold uppercase tracking-wide text-[#7f98b2] xl:inline-flex">
               <Trophy className="h-3 w-3 text-[#f4c152]" />
-              Топ-5
+              Top 5
             </span>
             {top5.map((c, idx) => (
               <button
@@ -704,7 +704,7 @@ function GlobalSantaApp() {
                       ? 'border-[#f4c152]/60 bg-[#f4c152]/12 text-[#ffe192]'
                       : 'border-white/10 bg-white/5 text-[#c5d6e6] hover:bg-white/10'
                 }`}
-                title={`${c.name} — ${formatDuration(c.holdSec)} · ${formatCount(c.votes)} гол.`}
+                title={`${c.name} — ${formatDuration(c.holdSec)} · ${formatCount(c.votes)} votes`}
               >
                 <span className="text-[10px] text-[#7f98b2]">{idx + 1}.</span>
                 <span>{c.flag}</span>
@@ -728,11 +728,11 @@ function GlobalSantaApp() {
         <section className="panel-surface relative flex min-h-[255px] flex-col overflow-hidden rounded-2xl sm:min-h-[340px] lg:min-h-0 lg:flex-1">
           <div className="pointer-events-none absolute top-3 left-3 z-10 flex items-center gap-2 rounded-lg border border-white/10 bg-[#07111d]/75 px-2.5 py-1 text-[11px] text-[#b2c7dc] backdrop-blur">
             <Globe2 className="h-3.5 w-3.5 text-[#3fb593]" />
-            <span>199 стран · клик по точке выбирает страну</span>
+            <span>199 countries · click a dot to select</span>
           </div>
           {santaState && (
             <div className="pointer-events-none absolute top-3 right-3 z-10 rounded-lg border border-white/10 bg-[#07111d]/75 px-2.5 py-1 text-[11px] text-[#ffe192] tabular-nums backdrop-blur">
-              Перелётов: {formatCount(santaState.flightsCount)}
+              Flights: {formatCount(santaState.flightsCount)}
             </div>
           )}
           <div className="min-h-[255px] flex-1 sm:min-h-[340px] lg:min-h-0">
@@ -747,13 +747,13 @@ function GlobalSantaApp() {
           </div>
         </section>
 
-        {/* Right Control Column (desktop full column, mobile tap panel + sheet openers) */}
+        {/* Right Control Column */}
         <aside className="flex w-full shrink-0 flex-col gap-3 lg:min-h-0 lg:w-[390px]">
           {/* Selected Country + Tap Control Card */}
           <div className="panel-surface rounded-2xl p-4">
             <div className="flex items-start justify-between gap-3">
               <div className="min-w-0">
-                <div className="text-[11px] text-[#8ea8c2]">Ваша страна</div>
+                <div className="text-[11px] text-[#8ea8c2]">Your country</div>
                 <div className="mt-0.5 flex items-center gap-2">
                   <span className="text-2xl leading-none">{selectedCountry.flag}</span>
                   <h2 className="truncate text-lg font-extrabold text-[#f4f8fd]">
@@ -766,7 +766,7 @@ function GlobalSantaApp() {
                   {formatCount(selectedCountry.votes)}
                 </div>
                 <div className="text-[10px] text-[#8ea8c2]">
-                  удержание {formatDuration(selectedCountry.holdSec)}
+                  held {formatDuration(selectedCountry.holdSec)}
                 </div>
               </div>
             </div>
@@ -776,11 +776,11 @@ function GlobalSantaApp() {
               <div className="mb-1 flex items-center justify-between text-[11px]">
                 <span className={isSelectedLeader ? 'font-semibold text-[#ffe192]' : 'text-[#9cb3ca]'}>
                   {isSelectedLeader
-                    ? 'Лидер · защита +10%'
-                    : `До перехвата: ${formatCount(Math.max(0, takeoverTarget - selectedCountry.votes))}`}
+                    ? 'Leader · +10% shield'
+                    : `To takeover: ${formatCount(Math.max(0, takeoverTarget - selectedCountry.votes))}`}
                 </span>
                 <span className="text-[#7f98b2] tabular-nums">
-                  {isSelectedLeader ? 'Санта у вас!' : `нужно ${formatCount(takeoverTarget)}`}
+                  {isSelectedLeader ? 'Santa is here!' : `need ${formatCount(takeoverTarget)}`}
                 </span>
               </div>
               <div className="h-2 overflow-hidden rounded-full bg-white/10">
@@ -801,18 +801,18 @@ function GlobalSantaApp() {
                 {isTurbo ? (
                   <span className="inline-flex items-center gap-1 text-[#ffe192]">
                     <Flame className="h-3.5 w-3.5 text-[#f4c152]" />
-                    ТУРБО ×5 · {turboLeftSec.toFixed(1)} с
+                    TURBO ×5 · {turboLeftSec.toFixed(1)}s
                   </span>
                 ) : (
                   <span className="text-[#9cb3ca] tabular-nums">
                     <Sparkles className="mr-1 inline h-3.5 w-3.5 text-[#3fb593]" />
-                    Комбо: {combo} (×{activeMultiplier})
+                    Combo: {combo} (×{activeMultiplier})
                   </span>
                 )}
               </span>
               {!isTurbo && (
                 <span className="text-[#7f98b2] tabular-nums">
-                  Заряд {Math.min(100, turboCharge)}%
+                  Charge {Math.min(100, turboCharge)}%
                 </span>
               )}
             </div>
@@ -849,7 +849,7 @@ function GlobalSantaApp() {
                   isTurbo ? 'santa-tap-btn-turbo' : ''
                 }`}
               >
-                <span>Позвать Санту</span>
+                <span>Summon Santa</span>
                 <span className="rounded-lg bg-black/20 px-2 py-0.5 text-sm tabular-nums">
                   +{activeMultiplier}
                 </span>
@@ -865,7 +865,7 @@ function GlobalSantaApp() {
               className="panel-surface flex items-center justify-center gap-2 rounded-xl py-3 text-sm font-semibold text-[#edf4fc]"
             >
               <Globe2 className="h-4 w-4 text-[#f4c152]" />
-              <span>Страны (199)</span>
+              <span>Countries (199)</span>
             </button>
             <button
               type="button"
@@ -873,7 +873,7 @@ function GlobalSantaApp() {
               className="panel-surface flex items-center justify-center gap-2 rounded-xl py-3 text-sm font-semibold text-[#edf4fc]"
             >
               <MessageCircle className="h-4 w-4 text-[#3fb593]" />
-              <span>Чат {selectedCountry.flag}</span>
+              <span>Chat {selectedCountry.flag}</span>
             </button>
           </div>
 
@@ -890,7 +890,7 @@ function GlobalSantaApp() {
                 }`}
               >
                 <Globe2 className="h-3.5 w-3.5" />
-                <span>Страны (199)</span>
+                <span>Countries (199)</span>
               </button>
               <button
                 type="button"
@@ -902,7 +902,7 @@ function GlobalSantaApp() {
                 }`}
               >
                 <MessageCircle className="h-3.5 w-3.5" />
-                <span>Чат {selectedCountry.flag}</span>
+                <span>Chat {selectedCountry.flag}</span>
               </button>
             </div>
 
@@ -941,10 +941,10 @@ function GlobalSantaApp() {
           >
             <UserPen className="h-3.5 w-3.5 text-[#3fb593]" />
             <span className="max-w-[130px] truncate font-semibold text-[#edf4fc]">
-              {playerName || 'Игрок'}
+              {playerName || 'Player'}
             </span>
             <span className="text-[#7f98b2] tabular-nums">
-              {formatCount(savedTaps + pendingTotal)} тапов
+              {formatCount(savedTaps + pendingTotal)} taps
             </span>
           </button>
 
@@ -955,12 +955,12 @@ function GlobalSantaApp() {
               className="inline-flex items-center gap-1.5 rounded-lg border border-[#f4c152]/40 bg-[#f4c152]/12 px-3 py-1.5 text-xs font-semibold text-[#ffe192] transition hover:bg-[#f4c152]/20"
             >
               {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-              <span>Скопировать отчёт для чата</span>
+              <span>Copy chat report</span>
             </button>
             <button
               type="button"
               onClick={() => setSoundEnabled((v) => !v)}
-              aria-label={soundEnabled ? 'Выключить звук' : 'Включить звук'}
+              aria-label={soundEnabled ? 'Mute sound' : 'Unmute sound'}
               className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/10 bg-white/5 text-[#c5d6e6] transition hover:bg-white/10"
             >
               {soundEnabled ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />}
@@ -982,13 +982,13 @@ function GlobalSantaApp() {
             <div className="mb-3 flex items-center justify-between">
               <h3 className="text-base font-bold text-[#f4f8fd]">
                 {mobileSheet === 'countries'
-                  ? 'Все страны мира (199)'
-                  : `Чат: ${selectedCountry.flag} ${selectedCountry.name}`}
+                  ? 'All World Countries (199)'
+                  : `Chat: ${selectedCountry.flag} ${selectedCountry.name}`}
               </h3>
               <button
                 type="button"
                 onClick={() => setMobileSheet(null)}
-                aria-label="Закрыть"
+                aria-label="Close"
                 className="rounded-lg p-1.5 text-[#92abc4] hover:bg-white/10 hover:text-white"
               >
                 <X className="h-5 w-5" />
@@ -1030,9 +1030,9 @@ function GlobalSantaApp() {
             onClick={(e) => e.stopPropagation()}
             className="panel-surface w-full max-w-sm rounded-2xl p-5"
           >
-            <h3 className="text-base font-bold text-[#f4f8fd]">Сменить имя игрока</h3>
+            <h3 className="text-base font-bold text-[#f4f8fd]">Change player name</h3>
             <p className="mt-1 text-xs text-[#8ea8c2]">
-              Ваши тапы и рекорд сохраняются в базе данных.
+              Your taps and combo record remain saved in the database.
             </p>
             <input
               type="text"
@@ -1048,13 +1048,13 @@ function GlobalSantaApp() {
                 onClick={() => setNameModalOpen(false)}
                 className="rounded-xl px-4 py-2 text-xs font-semibold text-[#92abc4] hover:text-white"
               >
-                Отмена
+                Cancel
               </button>
               <button
                 type="submit"
                 className="rounded-xl bg-[#3fb593] px-4 py-2 text-xs font-bold text-[#06141a] hover:brightness-110"
               >
-                Сохранить
+                Save
               </button>
             </div>
           </form>

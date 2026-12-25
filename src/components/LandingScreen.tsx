@@ -53,7 +53,7 @@ export function LandingScreen({
     e.preventDefault();
     const cleaned = sanitizeName(name);
     if (!cleaned) {
-      setError('Введите имя (от 1 до 24 символов)');
+      setError('Please enter a name (1–24 characters)');
       return;
     }
     setError(null);
@@ -83,7 +83,7 @@ export function LandingScreen({
       <main className="relative z-10 mx-auto flex w-full max-w-4xl flex-1 flex-col items-center justify-center px-5 py-10 text-center">
         {leader && (
           <div className="mb-5 inline-flex items-center gap-2 rounded-full border border-[#f4c152]/35 bg-[#0d1d30]/80 px-3.5 py-1.5 text-xs text-[#ffe192] backdrop-blur">
-            <span>Санта сейчас:</span>
+            <span>Santa is in:</span>
             <span className="font-semibold">
               {leader.flag} {leader.name}
             </span>
@@ -93,11 +93,11 @@ export function LandingScreen({
         )}
 
         <h1 className="text-4xl font-extrabold tracking-tight text-[#f4f8fd] sm:text-6xl">
-          Глобальный <span className="text-[#f4c152]">Санта</span>
+          Global <span className="text-[#f4c152]">Santa</span>
         </h1>
         <p className="mt-4 max-w-xl text-sm leading-relaxed text-[#b2c7dc] sm:text-base">
-          Новогодняя онлайн-битва всех 199 стран мира. Тапайте за свою страну, перехватывайте
-          Санту с порогом +10% и общайтесь в живом чате земляков.
+          A live Christmas battle across all 199 countries. Tap for your country, steal Santa with
+          the +10% takeover rule, and chat live with players around the world.
         </p>
 
         {step === 'hero' ? (
@@ -107,29 +107,29 @@ export function LandingScreen({
               onClick={() => setStep('name')}
               className="santa-tap-btn inline-flex items-center gap-2.5 rounded-2xl px-8 py-4 text-base font-bold text-white shadow-2xl sm:text-lg"
             >
-              <span>Войти в игру</span>
+              <span>Enter Game</span>
               <ArrowRight className="h-5 w-5" />
             </button>
 
             <div className="flex flex-wrap items-center justify-center gap-x-6 gap-y-2 text-xs text-[#9eb5cc]">
               <span className="inline-flex items-center gap-1.5">
                 <Globe2 className="h-3.5 w-3.5 text-[#f4c152]" />
-                199 стран мира
+                199 countries
               </span>
               <span className="inline-flex items-center gap-1.5">
                 <Sparkles className="h-3.5 w-3.5 text-[#3fb593]" />
-                Без регистрации и паролей
+                No sign-up or passwords
               </span>
               <span className="inline-flex items-center gap-1.5">
                 <MessageCircle className="h-3.5 w-3.5 text-[#f4c152]" />
-                Живой чат каждой страны
+                Live chat per country
               </span>
             </div>
 
             {initialName && (
               <div className="text-xs text-[#8ea8c2] tabular-nums">
-                Вы заходили как <span className="font-semibold text-[#edf4fc]">{initialName}</span>
-                {savedTaps > 0 ? ` · ${formatCount(savedTaps)} тапов сохранено` : ''}
+                Signed in as <span className="font-semibold text-[#edf4fc]">{initialName}</span>
+                {savedTaps > 0 ? ` · ${formatCount(savedTaps)} taps saved` : ''}
               </div>
             )}
           </div>
@@ -139,21 +139,21 @@ export function LandingScreen({
             className="panel-surface mt-7 w-full max-w-md rounded-2xl p-5 text-left shadow-2xl"
           >
             <div className="flex items-center justify-between">
-              <h2 className="text-base font-bold text-[#f4f8fd]">Вход без регистрации</h2>
+              <h2 className="text-base font-bold text-[#f4f8fd]">Jump right in</h2>
               <button
                 type="button"
                 onClick={() => setStep('hero')}
                 className="text-xs text-[#92abc4] hover:text-white"
               >
-                Назад
+                Back
               </button>
             </div>
             <p className="mt-1 text-xs text-[#8ea8c2]">
-              Просто введите имя — ваш профиль и результат сохраняются в базе данных автоматически.
+              No registration needed — just enter your name and your score is saved automatically.
             </p>
 
             <label className="mt-4 block">
-              <span className="text-xs font-medium text-[#c5d6e6]">Ваше имя</span>
+              <span className="text-xs font-medium text-[#c5d6e6]">Your name</span>
               <input
                 type="text"
                 autoFocus
@@ -163,14 +163,14 @@ export function LandingScreen({
                   setName(e.target.value);
                   if (error) setError(null);
                 }}
-                placeholder="Например, Артём"
+                placeholder="e.g. Alex"
                 className="mt-1.5 w-full rounded-xl border border-white/15 bg-[#07111d]/85 px-3.5 py-2.5 text-sm text-[#edf4fc] placeholder-[#6c859e] outline-none transition focus:border-[#f4c152]/75"
               />
             </label>
 
             <div className="mt-4">
               <div className="flex items-center justify-between text-xs">
-                <span className="font-medium text-[#c5d6e6]">Стартовая страна</span>
+                <span className="font-medium text-[#c5d6e6]">Starting country</span>
                 <span className="font-semibold text-[#f4c152]">
                   {selectedCountry.flag} {selectedCountry.name}
                 </span>
@@ -181,7 +181,7 @@ export function LandingScreen({
                   type="text"
                   value={countryQuery}
                   onChange={(e) => setCountryQuery(e.target.value)}
-                  placeholder="Найти страну…"
+                  placeholder="Find a country…"
                   className="w-full rounded-t-xl border border-white/12 bg-[#07111d]/85 py-2 pr-3 pl-8 text-xs text-[#edf4fc] placeholder-[#6c859e] outline-none focus:border-[#3fb593]/70"
                 />
               </div>
@@ -203,7 +203,7 @@ export function LandingScreen({
                   </button>
                 ))}
                 {matchingCountries.length === 0 && (
-                  <div className="py-3 text-center text-xs text-[#7f98b2]">Ничего не найдено</div>
+                  <div className="py-3 text-center text-xs text-[#7f98b2]">No matches found</div>
                 )}
               </div>
             </div>
@@ -219,7 +219,7 @@ export function LandingScreen({
               disabled={entering}
               className="santa-tap-btn mt-5 flex w-full items-center justify-center gap-2 rounded-xl py-3 text-sm font-bold text-white disabled:opacity-60"
             >
-              {entering ? 'Подключаемся…' : 'Поехали!'}
+              {entering ? 'Connecting…' : "Let's Go!"}
             </button>
           </form>
         )}

@@ -1,6 +1,6 @@
 import type { CountryDef } from '../data/countries.ts';
 
-export const TAKEOVER_RATIO = 1.1; // +10% порог перехвата Санты
+export const TAKEOVER_RATIO = 1.1; // +10% Santa takeover threshold
 export const MAX_CHAT_MESSAGES = 100;
 export const MAX_NAME_LENGTH = 24;
 export const MAX_CHAT_TEXT_LENGTH = 240;
@@ -75,7 +75,7 @@ export function rankCountries(
     if (b.holdSec !== a.holdSec) return b.holdSec - a.holdSec;
     if (b.votes !== a.votes) return b.votes - a.votes;
     if (a.isLeader !== b.isLeader) return a.isLeader ? -1 : 1;
-    return a.name.localeCompare(b.name, 'ru');
+    return a.name.localeCompare(b.name, 'en');
   });
 
   return list;
@@ -102,7 +102,7 @@ export function formatDuration(totalSec: number): string {
 }
 
 export function formatCount(num: number): string {
-  return Math.max(0, Math.floor(num)).toLocaleString('ru-RU');
+  return Math.max(0, Math.floor(num)).toLocaleString('en-US');
 }
 
 export function sanitizeName(raw: string): string {
@@ -148,25 +148,25 @@ export function buildChatReport(params: {
     params;
 
   const leaderLine = leader
-    ? `🎅 Санта сейчас: ${leader.flag} ${leader.name} (${formatDuration(currentReignSec)} удержания, ${formatCount(leader.votes)} гол.)`
-    : '🎅 Санта ждёт первого лидера!';
+    ? `🎅 Santa is currently in: ${leader.flag} ${leader.name} (${formatDuration(currentReignSec)} held, ${formatCount(leader.votes)} votes)`
+    : '🎅 Santa is waiting for the first leader!';
 
   const topLines = top5
     .slice(0, 5)
     .map(
       (c, i) =>
-        `${i + 1}. ${c.flag} ${c.name} — ${formatDuration(c.holdSec)} · ${formatCount(c.votes)} гол.`,
+        `${i + 1}. ${c.flag} ${c.name} — ${formatDuration(c.holdSec)} · ${formatCount(c.votes)} votes`,
     )
     .join('\n');
 
   return [
-    '🎄 Глобальный Санта — Отчёт',
+    '🎄 Global Santa — Live Report',
     leaderLine,
-    `✈️ Перелётов: ${formatCount(flightsCount)}`,
+    `✈️ Flights: ${formatCount(flightsCount)}`,
     '',
-    '🏆 Топ-5 стран по удержанию:',
-    topLines || 'Пока нет активности',
+    '🏆 Top 5 countries by hold time:',
+    topLines || 'No activity yet',
     '',
-    `🙋 ${playerName} (${playerCountry.flag} ${playerCountry.name}): ${formatCount(playerTaps)} тапов`,
+    `🙋 ${playerName} (${playerCountry.flag} ${playerCountry.name}): ${formatCount(playerTaps)} taps`,
   ].join('\n');
 }
