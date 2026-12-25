@@ -1,0 +1,173 @@
+{
+  "entities": {
+    "SantaState": {
+      "title": "SantaState",
+      "description": "Global authoritative state tracking which country currently holds Santa, the takeover streak timestamp, and total flight count.",
+      "type": "object",
+      "properties": {
+        "leaderId": {
+          "type": "string",
+          "description": "ISO 3166-1 alpha-2 country code currently holding Santa.",
+          "minLength": 2,
+          "maxLength": 2,
+          "pattern": "^[A-Z]{2}$"
+        },
+        "leaderVotes": {
+          "type": "integer",
+          "description": "Votes of the current leader at the time of takeover or last sync."
+        },
+        "leaderSince": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the current leader took over Santa."
+        },
+        "prevLeaderId": {
+          "type": "string",
+          "description": "Previous leader ISO code (empty string on very first takeover).",
+          "maxLength": 2
+        },
+        "flightsCount": {
+          "type": "integer",
+          "description": "Total number of Santa flights across the world."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last update."
+        }
+      },
+      "required": ["leaderId", "leaderVotes", "leaderSince", "prevLeaderId", "flightsCount", "updatedAt"]
+    },
+    "CountryStats": {
+      "title": "CountryStats",
+      "description": "Aggregated votes and banked hold seconds for a country.",
+      "type": "object",
+      "properties": {
+        "countryId": {
+          "type": "string",
+          "description": "ISO 3166-1 alpha-2 country code.",
+          "minLength": 2,
+          "maxLength": 2,
+          "pattern": "^[A-Z]{2}$"
+        },
+        "votes": {
+          "type": "integer",
+          "description": "Cumulative taps/votes contributed to this country."
+        },
+        "holdSec": {
+          "type": "integer",
+          "description": "Accumulated seconds holding Santa across past reigns."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last update."
+        }
+      },
+      "required": ["countryId", "votes", "holdSec", "updatedAt"]
+    },
+    "PlayerProfile": {
+      "title": "PlayerProfile",
+      "description": "No-registration player profile saving display name, chosen country, total taps, and best combo.",
+      "type": "object",
+      "properties": {
+        "playerId": {
+          "type": "string",
+          "description": "Opaque client-generated ID stored in localStorage.",
+          "minLength": 8,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "description": "Public display nickname entered by the player without registration.",
+          "minLength": 1,
+          "maxLength": 24
+        },
+        "countryId": {
+          "type": "string",
+          "description": "Selected ISO 3166-1 alpha-2 country code.",
+          "minLength": 2,
+          "maxLength": 2,
+          "pattern": "^[A-Z]{2}$"
+        },
+        "totalTaps": {
+          "type": "integer",
+          "description": "Total taps contributed by this player."
+        },
+        "bestCombo": {
+          "type": "integer",
+          "description": "Highest tap combo achieved by this player."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the player first joined."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last profile/score update."
+        }
+      },
+      "required": ["playerId", "name", "countryId", "totalTaps", "bestCombo", "createdAt", "updatedAt"]
+    },
+    "CountryChatMessage": {
+      "title": "CountryChatMessage",
+      "description": "Public message inside a country's live chat room (capped to the latest 100 messages in Firestore).",
+      "type": "object",
+      "properties": {
+        "playerId": {
+          "type": "string",
+          "description": "Opaque sender playerId.",
+          "minLength": 8,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorName": {
+          "type": "string",
+          "description": "Sender nickname at the time of posting.",
+          "minLength": 1,
+          "maxLength": 24
+        },
+        "countryId": {
+          "type": "string",
+          "description": "Country room ISO code matching the path wildcard.",
+          "minLength": 2,
+          "maxLength": 2,
+          "pattern": "^[A-Z]{2}$"
+        },
+        "text": {
+          "type": "string",
+          "description": "Plain-text chat message body.",
+          "minLength": 1,
+          "maxLength": 240
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the message was sent."
+        }
+      },
+      "required": ["playerId", "authorName", "countryId", "text", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/meta/{docId}": {
+      "schema": { "$ref": "#/entities/SantaState" },
+      "description": "Global singleton state document (docId = 'santa') tracking the active Santa leader."
+    },
+    "/countries/{countryId}": {
+      "schema": { "$ref": "#/entities/CountryStats" },
+      "description": "Aggregated global taps and hold seconds per country."
+    },
+    "/players/{playerId}": {
+      "schema": { "$ref": "#/entities/PlayerProfile" },
+      "description": "Public player nicknames and scores saved without registration."
+    },
+    "/countryChats/{countryId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/CountryChatMessage" },
+      "description": "Per-country live chat messages, automatically pruned to the latest 100 messages."
+    }
+  }
+}

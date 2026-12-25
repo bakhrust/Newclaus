@@ -1,0 +1,149 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // -- Shared Primitives --
+    function incoming() { return request.resource.data; }
+    function existing() { return resource.data; }
+    function isSignedIn() { return request.auth != null; }
+    function isOwner(uid) { return isSignedIn() && request.auth.uid == uid; }
+    function isValidId(id) {
+      return id is string && id.size() >= 6 && id.size() <= 64 && id.matches('^[a-zA-Z0-9_-]+$');
+    }
+    function isValidCountryCode(code) {
+      return code is string && code.size() == 2 && code.matches('^[A-Z]{2}$');
+    }
+    function isNonNegInt(val, maxVal) {
+      return val is int && val >= 0 && val <= maxVal;
+    }
+
+    // -- Validation Blueprints --
+    function isValidSantaState(data) {
+      return data.keys().hasAll(['leaderId', 'leaderVotes', 'leaderSince', 'prevLeaderId', 'flightsCount', 'updatedAt'])
+        && data.keys().hasOnly(['leaderId', 'leaderVotes', 'leaderSince', 'prevLeaderId', 'flightsCount', 'updatedAt'])
+        && isValidCountryCode(data.leaderId)
+        && isNonNegInt(data.leaderVotes, 1000000000)
+        && data.leaderSince is timestamp
+        && (data.prevLeaderId == '' || isValidCountryCode(data.prevLeaderId))
+        && isNonNegInt(data.flightsCount, 100000000)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCountryStats(data, countryId) {
+      return data.keys().hasAll(['countryId', 'votes', 'holdSec', 'updatedAt'])
+        && data.keys().hasOnly(['countryId', 'votes', 'holdSec', 'updatedAt'])
+        && data.countryId == countryId
+        && isValidCountryCode(data.countryId)
+        && isNonNegInt(data.votes, 1000000000)
+        && isNonNegInt(data.holdSec, 1000000000)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPlayerProfile(data, playerId) {
+      return data.keys().hasAll(['playerId', 'name', 'countryId', 'totalTaps', 'bestCombo', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['playerId', 'name', 'countryId', 'totalTaps', 'bestCombo', 'createdAt', 'updatedAt'])
+        && data.playerId == playerId
+        && data.playerId == request.auth.uid
+        && isValidId(data.playerId)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 24
+        && isValidCountryCode(data.countryId)
+        && isNonNegInt(data.totalTaps, 1000000000)
+        && isNonNegInt(data.bestCombo, 100000)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidChatMessage(data, countryId) {
+      return data.keys().hasAll(['playerId', 'authorName', 'countryId', 'text', 'createdAt'])
+        && data.keys().hasOnly(['playerId', 'authorName', 'countryId', 'text', 'createdAt'])
+        && data.playerId == request.auth.uid
+        && isValidId(data.playerId)
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 24
+        && data.countryId == countryId
+        && isValidCountryCode(data.countryId)
+        && data.text is string && data.text.size() >= 1 && data.text.size() <= 240
+        && data.createdAt is timestamp;
+    }
+
+    // -- Startup Health Check --
+    match /test/connection {
+      allow get: if isSignedIn();
+      allow list, write: if false;
+    }
+
+    // -- Global Santa Singleton (/meta/santa) --
+    match /meta/{docId} {
+      allow get: if isSignedIn() && docId == 'santa';
+      allow list: if false;
+      allow create: if isSignedIn()
+        && docId == 'santa'
+        && isValidSantaState(incoming())
+        && incoming().leaderSince == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn()
+        && docId == 'santa'
+        && isValidSantaState(incoming())
+        && incoming().diff(existing()).affectedKeys().hasOnly(['leaderId', 'leaderVotes', 'leaderSince', 'prevLeaderId', 'flightsCount', 'updatedAt'])
+        && incoming().flightsCount >= existing().flightsCount
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    // -- Country Leaderboard & Votes (/countries/{countryId}) --
+    match /countries/{countryId} {
+      allow get: if isSignedIn() && isValidCountryCode(countryId);
+      allow list: if isSignedIn() && resource.data.votes >= 0;
+      allow create: if isSignedIn()
+        && isValidCountryCode(countryId)
+        && isValidCountryStats(incoming(), countryId)
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn()
+        && isValidCountryCode(countryId)
+        && isValidCountryStats(incoming(), countryId)
+        && incoming().diff(existing()).affectedKeys().hasOnly(['votes', 'holdSec', 'updatedAt'])
+        && incoming().votes >= existing().votes
+        && incoming().holdSec >= existing().holdSec
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    // -- Anonymous-Auth Player Profiles (/players/{playerId}) --
+    match /players/{playerId} {
+      allow get: if isOwner(playerId) && isValidId(playerId);
+      allow list: if false;
+      allow create: if isOwner(playerId)
+        && isValidId(playerId)
+        && isValidPlayerProfile(incoming(), playerId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isOwner(playerId)
+        && isValidId(playerId)
+        && isValidPlayerProfile(incoming(), playerId)
+        && incoming().playerId == existing().playerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'countryId', 'totalTaps', 'bestCombo', 'updatedAt'])
+        && incoming().totalTaps >= existing().totalTaps
+        && incoming().bestCombo >= existing().bestCombo
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    // -- Per-Country Live Chat (auto-pruned to latest 100 messages) --
+    match /countryChats/{countryId}/messages/{messageId} {
+      allow get: if isSignedIn() && isValidCountryCode(countryId) && isValidId(messageId);
+      allow list: if isSignedIn() && isValidCountryCode(countryId);
+      allow create: if isSignedIn()
+        && isValidCountryCode(countryId)
+        && isValidId(messageId)
+        && isValidChatMessage(incoming(), countryId)
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      // Allows authenticated clients to physically prune messages beyond the latest 100 per country
+      allow delete: if isSignedIn() && isValidCountryCode(countryId) && isValidId(messageId);
+    }
+  }
+}
