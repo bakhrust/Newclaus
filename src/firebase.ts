@@ -1,10 +1,17 @@
 import { initializeApp } from 'firebase/app';
 import { getAuth, onAuthStateChanged, signInAnonymously, type User } from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
-import firebaseConfig from '../firebase-applet-config.json';
+const firebaseConfig = {
+  apiKey: 'AIzaSyDqu4mmXJGMHNLpjFgiaKfeBezs8bNpPCU',
+  authDomain: 'xclauscom.firebaseapp.com',
+  projectId: 'xclauscom',
+  storageBucket: 'xclauscom.firebasestorage.app',
+  messagingSenderId: '764336015079',
+  appId: '1:764336015079:web:690cfb09d83364f206c442',
+};
 
 const app = initializeApp(firebaseConfig);
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+export const db = getFirestore(app);
 export const auth = getAuth(app);
 
 export enum OperationType {
