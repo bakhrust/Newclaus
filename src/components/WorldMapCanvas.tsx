@@ -1,3 +1,4 @@
+import { Minus, Plus, RotateCcw } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { CONTINENTS } from '../data/continents.ts';
 import { COUNTRIES, getCountryById } from '../data/countries.ts';
@@ -20,6 +21,15 @@ interface Spark {
   size: number;
 }
 
+interface PulseRing {
+  x: number;
+  y: number;
+  life: number;
+  maxLife: number;
+  color: string;
+  maxRadius: number;
+}
+
 interface Snowflake {
   x: number;
   y: number;
@@ -29,19 +39,91 @@ interface Snowflake {
   alpha: number;
 }
 
+export interface ActiveGift {
+  id: number;
+  countryId: string;
+  expiresAt: number;
+}
+
 export interface WorldMapCanvasProps {
   rankedCountries: RankedCountry[];
   leaderId: string | null;
   selectedId: string;
   flightEvent: { fromId: string; toId: string; nonce: number } | null;
+  tapPulseNonce?: number;
+  isTurbo?: boolean;
+  gift?: ActiveGift | null;
   ambientMode?: boolean;
   onSelectCountry?: (countryId: string) => void;
   onTapSelected?: () => void;
+  onClaimGift?: (giftId: number, countryId: string) => void;
 }
 
 interface Point {
   x: number;
   y: number;
+}
+
+interface ViewTransform {
+  zoom: number;
+  panX: number;
+  panY: number;
+}
+
+const WORLD_ASPECT = 2.05;
+const MIN_ZOOM = 1;
+const MAX_ZOOM = 3.8;
+
+function clampPan(transform: ViewTransform, viewW: number, viewH: number): ViewTransform {
+  const z = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, transform.zoom));
+  if (z <= 1.001) return { zoom: 1, panX: 0, panY: 0 };
+  const maxPanX = ((z - 1) * viewW) / 2;
+  const maxPanY = ((z - 1) * viewH) / 2;
+  return {
+    zoom: z,
+    panX: Math.max(-maxPanX, Math.min(maxPanX, transform.panX)),
+    panY: Math.max(-maxPanY, Math.min(maxPanY, transform.panY)),
+  };
+}
+
+function projectPoint(
+  lon: number,
+  lat: number,
+  viewW: number,
+  viewH: number,
+  ambientMode: boolean,
+  vt?: ViewTransform,
+): Point {
+  const padX = Math.max(12, viewW * 0.025);
+  const padY = Math.max(18, viewH * 0.05);
+  const availW = Math.max(120, viewW - padX * 2);
+  const availH = Math.max(100, viewH - padY * 2);
+
+  let usableW = availW;
+  let usableH = availH;
+  if (!ambientMode) {
+    if (availW / availH > WORLD_ASPECT) {
+      usableW = availH * WORLD_ASPECT;
+    } else {
+      usableH = availW / WORLD_ASPECT;
+    }
+  } else if (availW / availH < WORLD_ASPECT) {
+    usableW = availH * WORLD_ASPECT;
+  }
+
+  const offsetX = (viewW - usableW) * 0.5;
+  const offsetY = (viewH - usableH) * 0.5;
+  let x = offsetX + ((lon + 180) / 360) * usableW;
+  const clampedLat = Math.max(-56, Math.min(82, lat));
+  let y = offsetY + ((82 - clampedLat) / (82 - -56)) * usableH;
+
+  if (vt && vt.zoom > 1.001) {
+    const cx = viewW * 0.5;
+    const cy = viewH * 0.5;
+    x = cx + (x - cx) * vt.zoom + vt.panX;
+    y = cy + (y - cy) * vt.zoom + vt.panY;
+  }
+  return { x, y };
 }
 
 function evalQuadBezier(p1: Point, p2: Point, t: number): { x: number; y: number; dx: number; dy: number } {
@@ -75,6 +157,66 @@ function drawRoundedRect(
   ctx.arcTo(x, y + h, x, y, rr);
   ctx.arcTo(x, y, x + w, y, rr);
   ctx.closePath();
+}
+
+function drawGoldenGift(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  timeSec: number,
+): void {
+  const bob = Math.sin(timeSec * 4.5) * 4.5;
+  const scale = 1 + Math.sin(timeSec * 6.5) * 0.08;
+  ctx.save();
+  ctx.translate(x, y + bob - 6);
+  ctx.scale(scale, scale);
+
+  // Outer pulsing aura
+  const glow = ctx.createRadialGradient(0, 0, 3, 0, 0, 28);
+  glow.addColorStop(0, 'rgba(255, 226, 110, 0.85)');
+  glow.addColorStop(0.5, 'rgba(255, 168, 45, 0.35)');
+  glow.addColorStop(1, 'rgba(255, 168, 45, 0)');
+  ctx.fillStyle = glow;
+  ctx.beginPath();
+  ctx.arc(0, 0, 28, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Box body
+  ctx.fillStyle = '#ffca45';
+  ctx.strokeStyle = '#081829';
+  ctx.lineWidth = 2.4;
+  drawRoundedRect(ctx, -11, -7, 22, 18, 4);
+  ctx.fill();
+  ctx.stroke();
+
+  // Ribbon vertical
+  ctx.fillStyle = '#e53935';
+  ctx.fillRect(-3, -7, 6, 18);
+  // Ribbon horizontal
+  ctx.fillRect(-11, -1, 22, 5);
+
+  // Lid
+  ctx.fillStyle = '#ffe07a';
+  drawRoundedRect(ctx, -12.5, -12, 25, 6.5, 3);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = '#e53935';
+  ctx.fillRect(-3, -12, 6, 6.5);
+
+  // Bow loops
+  ctx.strokeStyle = '#081829';
+  ctx.lineWidth = 2;
+  ctx.fillStyle = '#ef4444';
+  ctx.beginPath();
+  ctx.ellipse(-4.5, -14.5, 5, 3, -0.45, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.ellipse(4.5, -14.5, 5, 3, 0.45, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.restore();
 }
 
 function drawSantaSleigh(
@@ -168,19 +310,44 @@ export function WorldMapCanvas({
   leaderId,
   selectedId,
   flightEvent,
+  tapPulseNonce = 0,
+  isTurbo = false,
+  gift = null,
   ambientMode = false,
   onSelectCountry,
   onTapSelected,
+  onClaimGift,
 }: WorldMapCanvasProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [hovered, setHovered] = useState<{ country: RankedCountry; x: number; y: number } | null>(
     null,
   );
+  const [zoomDisplay, setZoomDisplay] = useState(1);
 
-  // Store latest props in refs so the animation loop never restarts unnecessarily
-  const propsRef = useRef({ rankedCountries, leaderId, selectedId, ambientMode });
-  propsRef.current = { rankedCountries, leaderId, selectedId, ambientMode };
+  const propsRef = useRef({ rankedCountries, leaderId, selectedId, ambientMode, isTurbo, gift });
+  propsRef.current = { rankedCountries, leaderId, selectedId, ambientMode, isTurbo, gift };
+
+  const viewTransformRef = useRef<ViewTransform>({ zoom: 1, panX: 0, panY: 0 });
+  const dragRef = useRef<{
+    active: boolean;
+    moved: boolean;
+    pointerId: number;
+    startX: number;
+    startY: number;
+    origPanX: number;
+    origPanY: number;
+  }>({
+    active: false,
+    moved: false,
+    pointerId: -1,
+    startX: 0,
+    startY: 0,
+    origPanX: 0,
+    origPanY: 0,
+  });
+  const touchPointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
+  const pinchRef = useRef<{ dist: number; startZoom: number } | null>(null);
 
   const activeFlightRef = useRef<{
     fromId: string;
@@ -190,9 +357,17 @@ export function WorldMapCanvas({
   } | null>(null);
   const historyRef = useRef<FlightTrail[]>([]);
   const sparksRef = useRef<Spark[]>([]);
+  const ringsRef = useRef<PulseRing[]>([]);
   const snowRef = useRef<Snowflake[]>([]);
   const lastNonceRef = useRef<number>(-1);
+  const lastTapPulseRef = useRef<number>(tapPulseNonce);
   const lastSizeRef = useRef<{ w: number; h: number }>({ w: 800, h: 420 });
+
+  const applyTransform = (next: ViewTransform) => {
+    const clamped = clampPan(next, lastSizeRef.current.w, lastSizeRef.current.h);
+    viewTransformRef.current = clamped;
+    setZoomDisplay(Number(clamped.zoom.toFixed(1)));
+  };
 
   useEffect(() => {
     if (!flightEvent || flightEvent.nonce === lastNonceRef.current) return;
@@ -214,6 +389,38 @@ export function WorldMapCanvas({
     }
   }, [flightEvent]);
 
+  // Trigger snow/gold pulse ring + burst sparks on every tap
+  useEffect(() => {
+    if (ambientMode || tapPulseNonce <= lastTapPulseRef.current) return;
+    lastTapPulseRef.current = tapPulseNonce;
+    const country = getCountryById(selectedId);
+    const { w, h } = lastSizeRef.current;
+    const p = projectPoint(country.lon, country.lat, w, h, false, viewTransformRef.current);
+    ringsRef.current.push({
+      x: p.x,
+      y: p.y,
+      life: 0,
+      maxLife: isTurbo ? 0.55 : 0.45,
+      color: isTurbo ? '#ffe066' : '#63ebb8',
+      maxRadius: isTurbo ? 46 : 32,
+    });
+    const sparkCount = isTurbo ? 8 : 5;
+    for (let i = 0; i < sparkCount; i += 1) {
+      const a = (Math.PI * 2 * i) / sparkCount + Math.random() * 0.5;
+      const spd = (isTurbo ? 48 : 30) + Math.random() * 34;
+      sparksRef.current.push({
+        x: p.x,
+        y: p.y,
+        vx: Math.cos(a) * spd,
+        vy: Math.sin(a) * spd,
+        life: 0,
+        maxLife: 0.35 + Math.random() * 0.25,
+        color: isTurbo ? '#ffe066' : i % 2 === 0 ? '#ffffff' : '#63ebb8',
+        size: isTurbo ? 2.8 : 2.1,
+      });
+    }
+  }, [tapPulseNonce, selectedId, isTurbo, ambientMode]);
+
   useEffect(() => {
     const canvas = canvasRef.current;
     const container = containerRef.current;
@@ -221,7 +428,6 @@ export function WorldMapCanvas({
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    // Seed snowflakes
     if (snowRef.current.length === 0) {
       snowRef.current = Array.from({ length: 42 }, () => ({
         x: Math.random(),
@@ -235,41 +441,47 @@ export function WorldMapCanvas({
 
     let viewW = 800;
     let viewH = 420;
+    let rafId = 0;
+    let prevTime = performance.now();
+    const ambientRoute = ['DE', 'US', 'JP', 'BR', 'AU', 'FR', 'IS', 'ZA'];
+    let ambientIdx = 0;
+    let ambientSwitchAt = performance.now() + 3600;
+    let renderFrame: ((now: number) => void) | null = null;
+
     const resize = () => {
       const rect = container.getBoundingClientRect();
-      viewW = Math.max(260, rect.width);
-      viewH = Math.max(220, rect.height);
+      viewW = Math.max(260, Math.round(rect.width));
+      viewH = Math.max(220, Math.round(rect.height));
       const dpr = Math.min(2, window.devicePixelRatio || 1);
-      canvas.width = Math.round(viewW * dpr);
-      canvas.height = Math.round(viewH * dpr);
-      canvas.style.width = `${viewW}px`;
-      canvas.style.height = `${viewH}px`;
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      const nextW = Math.round(viewW * dpr);
+      const nextH = Math.round(viewH * dpr);
+      if (canvas.width !== nextW || canvas.height !== nextH) {
+        canvas.width = nextW;
+        canvas.height = nextH;
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        if (renderFrame) renderFrame(performance.now());
+      } else {
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
       lastSizeRef.current = { w: viewW, h: viewH };
+      viewTransformRef.current = clampPan(viewTransformRef.current, viewW, viewH);
     };
 
     resize();
     const ro = new ResizeObserver(resize);
     ro.observe(container);
 
-    const project = (lon: number, lat: number): Point => {
-      const padX = Math.max(20, viewW * 0.04);
-      const padY = Math.max(24, viewH * 0.06);
-      const usableW = viewW - padX * 2;
-      const usableH = viewH - padY * 2;
-      const x = padX + ((lon + 180) / 360) * usableW;
-      const clampedLat = Math.max(-56, Math.min(82, lat));
-      const y = padY + ((82 - clampedLat) / (82 - -56)) * usableH;
-      return { x, y };
-    };
+    const project = (lon: number, lat: number): Point =>
+      projectPoint(
+        lon,
+        lat,
+        viewW,
+        viewH,
+        propsRef.current.ambientMode,
+        propsRef.current.ambientMode ? undefined : viewTransformRef.current,
+      );
 
-    let rafId = 0;
-    let prevTime = performance.now();
-    const ambientRoute = ['DE', 'US', 'JP', 'BR', 'AU', 'FR', 'IS', 'ZA'];
-    let ambientIdx = 0;
-    let ambientSwitchAt = performance.now() + 3600;
-
-    const frame = (now: number) => {
+    const drawScene = (now: number) => {
       const dt = Math.min(0.05, Math.max(0.001, (now - prevTime) / 1000));
       prevTime = now;
       const timeSec = now / 1000;
@@ -278,11 +490,12 @@ export function WorldMapCanvas({
         leaderId: curLeaderId,
         selectedId: curSelectedId,
         ambientMode: isAmbient,
+        isTurbo: curTurbo,
+        gift: curGift,
       } = propsRef.current;
 
       ctx.clearRect(0, 0, viewW, viewH);
 
-      // Ambient landing flights when no user interaction
       if (isAmbient && now > ambientSwitchAt) {
         const fromId = ambientRoute[ambientIdx % ambientRoute.length];
         ambientIdx += 1;
@@ -323,10 +536,12 @@ export function WorldMapCanvas({
           else ctx.lineTo(p.x, p.y);
         });
         ctx.closePath();
-        ctx.fillStyle = 'rgba(30, 56, 84, 0.68)';
+        ctx.fillStyle = curTurbo ? 'rgba(42, 92, 92, 0.84)' : 'rgba(34, 82, 88, 0.78)';
         ctx.fill();
-        ctx.strokeStyle = 'rgba(116, 152, 186, 0.25)';
-        ctx.lineWidth = 1;
+        ctx.strokeStyle = curTurbo
+          ? 'rgba(255, 224, 102, 0.5)'
+          : 'rgba(130, 214, 196, 0.38)';
+        ctx.lineWidth = 1.5;
         ctx.stroke();
       }
 
@@ -356,7 +571,6 @@ export function WorldMapCanvas({
       const statsMap = new Map<string, RankedCountry>();
       for (const r of ranked) statsMap.set(r.id, r);
 
-      // Pass 1: all 199 country dots (inactive subtle, active warm, selected teal, leader gold)
       const pendingLabels: Array<{
         text: string;
         x: number;
@@ -408,15 +622,15 @@ export function WorldMapCanvas({
           });
         } else if (isSelected) {
           const pulse = 1 + Math.sin(timeSec * 3.4) * 0.25;
-          ctx.strokeStyle = 'rgba(63, 181, 147, 0.72)';
-          ctx.lineWidth = 1.8;
+          ctx.strokeStyle = curTurbo ? 'rgba(255, 224, 102, 0.85)' : 'rgba(63, 181, 147, 0.72)';
+          ctx.lineWidth = 2;
           ctx.beginPath();
           ctx.arc(p.x, p.y, 8.5 * pulse, 0, Math.PI * 2);
           ctx.stroke();
 
-          ctx.fillStyle = '#3fb593';
+          ctx.fillStyle = curTurbo ? '#ffe066' : '#3fb593';
           ctx.beginPath();
-          ctx.arc(p.x, p.y, 4.8, 0, Math.PI * 2);
+          ctx.arc(p.x, p.y, 5, 0, Math.PI * 2);
           ctx.fill();
           ctx.strokeStyle = '#07111d';
           ctx.lineWidth = 1.2;
@@ -444,6 +658,33 @@ export function WorldMapCanvas({
         }
       }
 
+      // Tap pulse rings
+      const nextRings: PulseRing[] = [];
+      for (const ring of ringsRef.current) {
+        ring.life += dt;
+        if (ring.life >= ring.maxLife) continue;
+        const progress = ring.life / ring.maxLife;
+        const ease = 1 - Math.pow(1 - progress, 2);
+        const radius = 6 + ring.maxRadius * ease;
+        ctx.save();
+        ctx.strokeStyle = ring.color;
+        ctx.globalAlpha = (1 - progress) * 0.85;
+        ctx.lineWidth = Math.max(1, 3 * (1 - progress));
+        ctx.beginPath();
+        ctx.arc(ring.x, ring.y, radius, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+        nextRings.push(ring);
+      }
+      ringsRef.current = nextRings;
+
+      // Golden Gift box overlay on canvas
+      if (!isAmbient && curGift && Date.now() < curGift.expiresAt) {
+        const gc = getCountryById(curGift.countryId);
+        const gp = project(gc.lon, gc.lat);
+        drawGoldenGift(ctx, gp.x, gp.y, timeSec);
+      }
+
       // Active Santa flight arc & sleigh position
       let santaPt: Point | null = null;
       let santaAngle = 0;
@@ -463,7 +704,6 @@ export function WorldMapCanvas({
           santaPt = { x: cur.x, y: cur.y };
           santaAngle = Math.atan2(cur.dy, cur.dx);
 
-          // Glowing path drawn up to t
           ctx.strokeStyle = 'rgba(255, 225, 146, 0.9)';
           ctx.lineWidth = 2.6;
           ctx.beginPath();
@@ -475,7 +715,6 @@ export function WorldMapCanvas({
           }
           ctx.stroke();
 
-          // Spawn golden sparks
           if (Math.random() < 0.85) {
             sparksRef.current.push({
               x: cur.x + (Math.random() - 0.5) * 4,
@@ -521,7 +760,7 @@ export function WorldMapCanvas({
 
       // Snowfall
       for (const f of snowRef.current) {
-        f.y += f.vy * dt;
+        f.y += f.vy * dt * (curTurbo ? 1.8 : 1);
         f.x += f.vx * dt;
         if (f.y > 1.02) {
           f.y = -0.02;
@@ -529,22 +768,24 @@ export function WorldMapCanvas({
         }
         if (f.x < -0.02) f.x = 1.02;
         if (f.x > 1.02) f.x = -0.02;
-        ctx.fillStyle = `rgba(237, 244, 252, ${f.alpha})`;
+        const snowAlpha = isAmbient ? Math.min(0.68, f.alpha * 1.65) : f.alpha;
+        const snowRadius = isAmbient ? f.r * 1.35 : f.r;
+        ctx.fillStyle = curTurbo
+          ? `rgba(255, 232, 141, ${Math.min(0.8, snowAlpha * 1.4).toFixed(2)})`
+          : `rgba(255, 250, 240, ${snowAlpha.toFixed(2)})`;
         ctx.beginPath();
-        ctx.arc(f.x * viewW, f.y * viewH, f.r, 0, Math.PI * 2);
+        ctx.arc(f.x * viewW, f.y * viewH, snowRadius, 0, Math.PI * 2);
         ctx.fill();
       }
 
-      // Draw Santa above pins
       drawSantaSleigh(ctx, santaPt.x, santaPt.y, santaAngle, timeSec);
 
-      // Pass 2: label pills rendered above ALL pins & sleigh glow
+      // Label pills
       if (!isAmbient) {
-        ctx.font = '600 11px Inter, -apple-system, BlinkMacSystemFont, sans-serif';
+        ctx.font = '700 11px Nunito, -apple-system, BlinkMacSystemFont, sans-serif';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
 
-        // Leader label drawn last so it always wins visually
         pendingLabels.sort((a, b) => Number(a.isLeader) - Number(b.isLeader));
         for (const lbl of pendingLabels) {
           const metrics = ctx.measureText(lbl.text);
@@ -566,18 +807,45 @@ export function WorldMapCanvas({
           ctx.fillText(lbl.text, clampedX, clampedY + pillH / 2 + 0.5);
         }
       }
+    };
 
+    renderFrame = drawScene;
+    const frame = (now: number) => {
+      drawScene(now);
       rafId = requestAnimationFrame(frame);
     };
 
     rafId = requestAnimationFrame(frame);
     return () => {
+      renderFrame = null;
       cancelAnimationFrame(rafId);
       ro.disconnect();
     };
   }, []);
 
-  const findNearestCountry = (clientX: number, clientY: number): { country: RankedCountry; x: number; y: number } | null => {
+  const findGiftHit = (clientX: number, clientY: number): ActiveGift | null => {
+    if (!gift || Date.now() >= gift.expiresAt) return null;
+    const canvas = canvasRef.current;
+    if (!canvas) return null;
+    const rect = canvas.getBoundingClientRect();
+    const mx = clientX - rect.left;
+    const my = clientY - rect.top;
+    const gc = getCountryById(gift.countryId);
+    const gp = projectPoint(
+      gc.lon,
+      gc.lat,
+      rect.width,
+      rect.height,
+      ambientMode,
+      ambientMode ? undefined : viewTransformRef.current,
+    );
+    return Math.hypot(mx - gp.x, my - (gp.y - 6)) <= 30 ? gift : null;
+  };
+
+  const findNearestCountry = (
+    clientX: number,
+    clientY: number,
+  ): { country: RankedCountry; x: number; y: number } | null => {
     const canvas = canvasRef.current;
     if (!canvas) return null;
     const rect = canvas.getBoundingClientRect();
@@ -585,40 +853,153 @@ export function WorldMapCanvas({
     const my = clientY - rect.top;
     const viewW = rect.width;
     const viewH = rect.height;
-    const padX = Math.max(20, viewW * 0.04);
-    const padY = Math.max(24, viewH * 0.06);
-    const usableW = viewW - padX * 2;
-    const usableH = viewH - padY * 2;
+    const vt = ambientMode ? undefined : viewTransformRef.current;
 
     let best: RankedCountry | null = null;
     let bestDist = 18;
     let bestPt = { x: mx, y: my };
 
     for (const c of rankedCountries) {
-      const px = padX + ((c.lon + 180) / 360) * usableW;
-      const clampedLat = Math.max(-56, Math.min(82, c.lat));
-      const py = padY + ((82 - clampedLat) / (82 - -56)) * usableH;
-      const d = Math.hypot(mx - px, my - py);
+      const p = projectPoint(c.lon, c.lat, viewW, viewH, ambientMode, vt);
+      const d = Math.hypot(mx - p.x, my - p.y);
       if (d < bestDist) {
         bestDist = d;
         best = c;
-        bestPt = { x: px, y: py };
+        bestPt = p;
       }
     }
     return best ? { country: best, x: bestPt.x, y: bestPt.y } : null;
   };
 
+  const zoomBy = (delta: number) => {
+    const vt = viewTransformRef.current;
+    applyTransform({ ...vt, zoom: vt.zoom + delta });
+  };
+
+  const resetZoom = () => {
+    applyTransform({ zoom: 1, panX: 0, panY: 0 });
+  };
+
   return (
     <div
       ref={containerRef}
-      className="relative h-full w-full overflow-hidden select-none"
+      className={`relative h-full w-full overflow-hidden select-none ${
+        !ambientMode && isTurbo ? 'map-turbo-glow' : ''
+      }`}
+      onWheel={(e) => {
+        if (ambientMode) return;
+        e.preventDefault();
+        const factor = e.deltaY < 0 ? 0.25 : -0.25;
+        zoomBy(factor);
+      }}
+      onPointerDown={(e) => {
+        if (ambientMode) return;
+        touchPointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        if (touchPointersRef.current.size === 2) {
+          const pts = Array.from(touchPointersRef.current.values());
+          pinchRef.current = {
+            dist: Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y),
+            startZoom: viewTransformRef.current.zoom,
+          };
+          dragRef.current.active = false;
+          return;
+        }
+        dragRef.current = {
+          active: true,
+          moved: false,
+          pointerId: e.pointerId,
+          startX: e.clientX,
+          startY: e.clientY,
+          origPanX: viewTransformRef.current.panX,
+          origPanY: viewTransformRef.current.panY,
+        };
+      }}
       onPointerMove={(e) => {
         if (ambientMode) return;
+        if (touchPointersRef.current.has(e.pointerId)) {
+          touchPointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        }
+        if (touchPointersRef.current.size === 2 && pinchRef.current) {
+          const pts = Array.from(touchPointersRef.current.values());
+          const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+          const ratio = dist / Math.max(10, pinchRef.current.dist);
+          applyTransform({
+            ...viewTransformRef.current,
+            zoom: pinchRef.current.startZoom * ratio,
+          });
+          setHovered(null);
+          return;
+        }
+        if (dragRef.current.active && dragRef.current.pointerId === e.pointerId) {
+          const dx = e.clientX - dragRef.current.startX;
+          const dy = e.clientY - dragRef.current.startY;
+          if (Math.hypot(dx, dy) > 6 && viewTransformRef.current.zoom > 1.01) {
+            dragRef.current.moved = true;
+            applyTransform({
+              ...viewTransformRef.current,
+              panX: dragRef.current.origPanX + dx,
+              panY: dragRef.current.origPanY + dy,
+            });
+            setHovered(null);
+            return;
+          }
+        }
         setHovered(findNearestCountry(e.clientX, e.clientY));
       }}
-      onPointerLeave={() => setHovered(null)}
+      onPointerUp={(e) => {
+        touchPointersRef.current.delete(e.pointerId);
+        if (touchPointersRef.current.size < 2) {
+          pinchRef.current = null;
+        }
+        if (dragRef.current.pointerId === e.pointerId) {
+          dragRef.current.active = false;
+        }
+      }}
+      onPointerCancel={(e) => {
+        touchPointersRef.current.delete(e.pointerId);
+        pinchRef.current = null;
+        dragRef.current.active = false;
+      }}
+      onPointerLeave={() => {
+        setHovered(null);
+        dragRef.current.active = false;
+      }}
       onClick={(e) => {
         if (ambientMode) return;
+        if (dragRef.current.moved) {
+          dragRef.current.moved = false;
+          return;
+        }
+        const giftHit = findGiftHit(e.clientX, e.clientY);
+        if (giftHit) {
+          const gc = getCountryById(giftHit.countryId);
+          const { w, h } = lastSizeRef.current;
+          const gp = projectPoint(gc.lon, gc.lat, w, h, false, viewTransformRef.current);
+          ringsRef.current.push({
+            x: gp.x,
+            y: gp.y,
+            life: 0,
+            maxLife: 0.65,
+            color: '#ffe066',
+            maxRadius: 58,
+          });
+          for (let i = 0; i < 16; i += 1) {
+            const a = (Math.PI * 2 * i) / 16 + Math.random() * 0.3;
+            const spd = 40 + Math.random() * 68;
+            sparksRef.current.push({
+              x: gp.x,
+              y: gp.y,
+              vx: Math.cos(a) * spd,
+              vy: Math.sin(a) * spd,
+              life: 0,
+              maxLife: 0.55 + Math.random() * 0.3,
+              color: i % 2 === 0 ? '#ffe066' : '#ff5f49',
+              size: 3.2,
+            });
+          }
+          onClaimGift?.(giftHit.id, giftHit.countryId);
+          return;
+        }
         const hit = findNearestCountry(e.clientX, e.clientY);
         if (!hit) return;
         if (hit.country.id === selectedId) {
@@ -630,23 +1011,66 @@ export function WorldMapCanvas({
     >
       <canvas
         ref={canvasRef}
-        className={`block h-full w-full ${ambientMode ? '' : 'cursor-pointer'}`}
+        className={`block h-full w-full ${
+          ambientMode ? '' : zoomDisplay > 1 ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'
+        }`}
+        style={{ touchAction: ambientMode ? 'auto' : 'none' }}
       />
+
+      {!ambientMode && (
+        <div
+          className="absolute right-3 bottom-3 z-10 flex items-center gap-1 rounded-2xl border-2 border-[#ffe192]/25 bg-[#081829]/90 p-1 shadow-lg"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <button
+            type="button"
+            onClick={() => zoomBy(-0.5)}
+            disabled={zoomDisplay <= MIN_ZOOM}
+            aria-label="Zoom out"
+            className="flex h-7 w-7 items-center justify-center rounded-xl text-[#fffaf0] transition hover:bg-white/10 disabled:opacity-35"
+          >
+            <Minus className="h-3.5 w-3.5" />
+          </button>
+          <span className="font-display min-w-[36px] text-center text-[11px] font-bold text-[#ffe88d] tabular-nums">
+            {zoomDisplay.toFixed(1)}×
+          </span>
+          <button
+            type="button"
+            onClick={() => zoomBy(0.5)}
+            disabled={zoomDisplay >= MAX_ZOOM}
+            aria-label="Zoom in"
+            className="flex h-7 w-7 items-center justify-center rounded-xl text-[#fffaf0] transition hover:bg-white/10 disabled:opacity-35"
+          >
+            <Plus className="h-3.5 w-3.5" />
+          </button>
+          {zoomDisplay > 1 && (
+            <button
+              type="button"
+              onClick={resetZoom}
+              aria-label="Reset zoom"
+              className="flex h-7 w-7 items-center justify-center rounded-xl text-[#2ec492] transition hover:bg-white/10"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+            </button>
+          )}
+        </div>
+      )}
+
       {!ambientMode && hovered && (
         <div
-          className="pointer-events-none absolute z-10 rounded-lg border border-white/15 bg-[#0a1624]/95 px-2.5 py-1.5 text-xs shadow-xl backdrop-blur"
+          className="pointer-events-none absolute z-10 rounded-2xl border-2 border-[#ffe192]/45 bg-[#081829]/95 px-3 py-2 text-xs shadow-xl"
           style={{
-            left: Math.min(Math.max(12, hovered.x + 12), lastSizeRef.current.w - 175),
-            top: Math.max(10, hovered.y - 54),
+            left: Math.min(Math.max(12, hovered.x + 12), lastSizeRef.current.w - 185),
+            top: Math.max(10, hovered.y - 58),
           }}
         >
-          <div className="font-semibold text-[#edf4fc]">
+          <div className="font-display font-bold text-[#fffaf0]">
             {hovered.country.flag} {hovered.country.name}
           </div>
-          <div className="mt-0.5 flex items-center gap-2 text-[11px] text-[#92abc4] tabular-nums">
+          <div className="mt-0.5 flex items-center gap-2 text-[11px] font-semibold text-[#a6c1db] tabular-nums">
             <span>{formatCount(hovered.country.votes)} votes</span>
             <span>·</span>
-            <span>{formatDuration(hovered.country.holdSec)}</span>
+            <span>hold {formatDuration(hovered.country.holdSec)}</span>
           </div>
         </div>
       )}

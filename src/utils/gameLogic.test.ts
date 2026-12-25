@@ -3,19 +3,31 @@ import test from 'node:test';
 import { COUNTRIES } from '../data/countries.ts';
 import {
   buildChatReport,
+  buildCountryInviteUrl,
+  buildTwitterShareUrl,
   calcComboMultiplier,
   calcLiveHoldSec,
   calcTakeoverTarget,
+  calcTapPower,
+  COMEBACK_COOLDOWN_MS,
+  evaluateAchievements,
   filterCountries,
   formatDuration,
+  formatTakeoverAnnouncement,
   generatePlayerId,
+  isComebackEligible,
   isValidCountryCode,
   rankCountries,
   sanitizeChatText,
   sanitizeName,
   shouldTakeover,
+  X_PROFILE_URL,
   type CountryStats,
 } from './gameLogic.ts';
+
+test('X profile URL targets @BakhRustamov', () => {
+  assert.equal(X_PROFILE_URL, 'https://x.com/BakhRustamov');
+});
 
 test('countries dataset covers all 199 countries with valid unique ISO-2 codes', () => {
   assert.equal(COUNTRIES.length, 199);
@@ -89,7 +101,7 @@ test('filterCountries matches English names and ISO codes case-insensitively', (
   assert.equal(filterCountries(ranked, 'nonexistentcountry').length, 0);
 });
 
-test('formatting, sanitization, playerId, and report generation work properly', () => {
+test('formatting, sanitization, playerId, report, and twitter share URL generation work properly', () => {
   assert.equal(formatDuration(0), '00:00');
   assert.equal(formatDuration(65), '01:05');
   assert.equal(formatDuration(3661), '1:01:01');
@@ -118,4 +130,70 @@ test('formatting, sanitization, playerId, and report generation work properly', 
   assert.ok(report.includes('Germany'));
   assert.ok(report.includes('Alex'));
   assert.ok(report.includes('02:00'));
+
+  const tweetUrl = buildTwitterShareUrl({
+    leader: ranked[0],
+    currentReignSec: 120,
+    pageUrl: 'https://xclaus.example.com',
+  });
+  assert.ok(tweetUrl.startsWith('https://x.com/intent/tweet?'));
+  assert.ok(tweetUrl.includes('Germany'));
+  assert.ok(tweetUrl.includes('xclaus.example.com'));
+
+  const emptyLeaderUrl = buildTwitterShareUrl({
+    leader: null,
+    currentReignSec: 0,
+    pageUrl: 'https://xclaus.example.com',
+  });
+  assert.ok(emptyLeaderUrl.includes('199+countries'));
+  assert.ok(report.includes('xClaus'));
+});
+
+test('achievements evaluate accurately from player stats', () => {
+  assert.deepEqual(
+    evaluateAchievements({
+      totalTaps: 10,
+      stealsCount: 0,
+      turbosCount: 0,
+      countriesTappedCount: 1,
+      giftsClaimed: 0,
+    }),
+    [],
+  );
+  assert.deepEqual(
+    evaluateAchievements({
+      totalTaps: 120,
+      stealsCount: 1,
+      turbosCount: 2,
+      countriesTappedCount: 3,
+      giftsClaimed: 1,
+    }),
+    ['first_steal', 'taps_100', 'turbo_master', 'world_traveler', 'gift_hunter'],
+  );
+});
+
+test('comeback boost, tap power, takeover message, and invite URLs work', () => {
+  const now = 2_000_000_000;
+  assert.equal(isComebackEligible({ isLeader: true, lastHeldAtMs: 0, nowMs: now }), false);
+  assert.equal(isComebackEligible({ isLeader: false, lastHeldAtMs: 0, nowMs: now }), true);
+  assert.equal(
+    isComebackEligible({ isLeader: false, lastHeldAtMs: now - 10_000, nowMs: now }),
+    false,
+  );
+  assert.equal(
+    isComebackEligible({
+      isLeader: false,
+      lastHeldAtMs: now - COMEBACK_COOLDOWN_MS - 1,
+      nowMs: now,
+    }),
+    true,
+  );
+  assert.equal(calcTapPower(0, false, true), 2);
+  assert.equal(calcTapPower(8, false, true), 4);
+  assert.equal(calcTapPower(0, true, true), 5);
+  assert.equal(buildCountryInviteUrl('https://xclaus.com/', 'AM'), 'https://xclaus.com/?country=AM');
+  assert.equal(buildCountryInviteUrl('https://xclaus.com', 'invalid'), 'https://xclaus.com');
+  const msg = formatTakeoverAnnouncement(COUNTRIES.find((c) => c.id === 'AM')!);
+  assert.ok(msg.includes('Armenia'));
+  assert.ok(msg.startsWith('🎉'));
 });

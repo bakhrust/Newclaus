@@ -1,7 +1,9 @@
 import {
   Check,
+  Clock,
   Copy,
   Flame,
+  Gift,
   Globe2,
   MessageCircle,
   Sparkles,
@@ -25,7 +27,7 @@ import {
 import { CountryChat } from './components/CountryChat.tsx';
 import { CountryPicker } from './components/CountryPicker.tsx';
 import { LandingScreen } from './components/LandingScreen.tsx';
-import { WorldMapCanvas } from './components/WorldMapCanvas.tsx';
+import { WorldMapCanvas, type ActiveGift } from './components/WorldMapCanvas.tsx';
 import { COUNTRIES, COUNTRY_MAP, DEFAULT_COUNTRY_ID, getCountryById } from './data/countries.ts';
 import {
   flushVotesBatch,
@@ -40,13 +42,22 @@ import {
 import { ensureAnonymousAuth } from './firebase.ts';
 import { sound } from './utils/audio.ts';
 import {
+  ACHIEVEMENTS,
   buildChatReport,
-  calcComboMultiplier,
+  buildCountryInviteUrl,
+  buildTwitterShareUrl,
   calcCurrentReignSec,
   calcTakeoverTarget,
+  calcTapPower,
   COMBO_RESET_MS,
+  COMEBACK_TAPS_GRANT,
+  evaluateAchievements,
   formatCount,
   formatDuration,
+  formatTakeoverAnnouncement,
+  GOLDEN_GIFT_BONUS_VOTES,
+  GOLDEN_GIFT_TURBO_CHARGE,
+  isComebackEligible,
   isValidCountryCode,
   MAX_NAME_LENGTH,
   rankCountries,
@@ -54,6 +65,8 @@ import {
   shouldTakeover,
   TURBO_CHARGE_TARGET,
   TURBO_DURATION_MS,
+  X_PROFILE_URL,
+  type AchievementId,
   type CountryStats,
   type SantaState,
 } from './utils/gameLogic.ts';
@@ -61,6 +74,8 @@ import {
 const LS_PLAYER_NAME = 'global_santa_player_name_v2';
 const LS_COUNTRY_ID = 'global_santa_country_id_v2';
 const LS_SOUND_ON = 'global_santa_sound_v2';
+const LS_ACHIEVEMENTS = 'xclaus_achievements_v1';
+const LS_COMEBACK = 'xclaus_comeback_v1';
 
 function readStorage(key: string): string | null {
   try {
@@ -79,6 +94,17 @@ function writeStorage(key: string, value: string): void {
 }
 
 function getInitialCountryId(): string {
+  if (typeof window !== 'undefined') {
+    try {
+      const fromUrl = new URLSearchParams(window.location.search).get('country')?.toUpperCase();
+      if (fromUrl && isValidCountryCode(fromUrl) && COUNTRY_MAP.has(fromUrl)) {
+        writeStorage(LS_COUNTRY_ID, fromUrl);
+        return fromUrl;
+      }
+    } catch {
+      // ignore invalid URL
+    }
+  }
   const saved = readStorage(LS_COUNTRY_ID);
   if (saved && isValidCountryCode(saved) && COUNTRY_MAP.has(saved)) return saved;
   if (typeof navigator !== 'undefined' && navigator.language) {
@@ -86,6 +112,47 @@ function getInitialCountryId(): string {
     if (region && COUNTRY_MAP.has(region)) return region;
   }
   return DEFAULT_COUNTRY_ID;
+}
+
+interface StoredProgress {
+  stealsCount: number;
+  turbosCount: number;
+  countriesTapped: string[];
+  giftsClaimed: number;
+  unlocked: AchievementId[];
+}
+
+function loadStoredProgress(): StoredProgress {
+  try {
+    const raw = readStorage(LS_ACHIEVEMENTS);
+    if (!raw) {
+      return { stealsCount: 0, turbosCount: 0, countriesTapped: [], giftsClaimed: 0, unlocked: [] };
+    }
+    const parsed = JSON.parse(raw) as Partial<StoredProgress>;
+    return {
+      stealsCount: Number(parsed.stealsCount) || 0,
+      turbosCount: Number(parsed.turbosCount) || 0,
+      countriesTapped: Array.isArray(parsed.countriesTapped)
+        ? parsed.countriesTapped.filter((c): c is string => typeof c === 'string')
+        : [],
+      giftsClaimed: Number(parsed.giftsClaimed) || 0,
+      unlocked: Array.isArray(parsed.unlocked)
+        ? (parsed.unlocked.filter((u): u is AchievementId => typeof u === 'string'))
+        : [],
+    };
+  } catch {
+    return { stealsCount: 0, turbosCount: 0, countriesTapped: [], giftsClaimed: 0, unlocked: [] };
+  }
+}
+
+function loadLastHeldMap(): Record<string, number> {
+  try {
+    const raw = readStorage(LS_COMEBACK);
+    if (!raw) return {};
+    return JSON.parse(raw) as Record<string, number>;
+  } catch {
+    return {};
+  }
 }
 
 class ErrorBoundary extends Component<{ children: ReactNode }, { hasError: boolean }> {
@@ -102,18 +169,20 @@ class ErrorBoundary extends Component<{ children: ReactNode }, { hasError: boole
   render() {
     if (this.state.hasError) {
       return (
-        <div className="map-backdrop flex min-h-screen flex-col items-center justify-center p-6 text-center text-[#edf4fc]">
-          <h1 className="text-xl font-bold">Something went wrong</h1>
-          <p className="mt-2 max-w-sm text-sm text-[#92abc4]">
-            Reload the page — your profile and progress are safely saved in the database.
-          </p>
-          <button
-            type="button"
-            onClick={() => window.location.reload()}
-            className="santa-tap-btn mt-5 rounded-xl px-6 py-2.5 text-sm font-bold text-white"
-          >
-            Reload
-          </button>
+        <div className="map-backdrop flex min-h-screen flex-col items-center justify-center p-6 text-center text-[#fffaf0]">
+          <div className="cartoon-card max-w-sm rounded-3xl p-6">
+            <h1 className="font-display text-2xl font-bold">Something went wrong</h1>
+            <p className="mt-2 text-sm font-semibold text-[#a6c1db]">
+              Reload the page — your profile and progress are safely saved in the database.
+            </p>
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="santa-tap-btn mt-5 rounded-2xl px-6 py-2.5 text-base font-bold text-white"
+            >
+              Reload
+            </button>
+          </div>
         </div>
       );
     }
@@ -128,14 +197,25 @@ interface FloatPop {
   isTurbo: boolean;
 }
 
+function isAutostartRequested(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return new URLSearchParams(window.location.search).get('autostart') === '1';
+  } catch {
+    return false;
+  }
+}
+
 function GlobalSantaApp() {
   const [playerId, setPlayerId] = useState<string>('');
   const [authReady, setAuthReady] = useState(false);
 
-  const [entered, setEntered] = useState(false);
+  const [entered, setEntered] = useState(() => isAutostartRequested());
   const [entering, setEntering] = useState(false);
   const [enterError, setEnterError] = useState<string | null>(null);
-  const [playerName, setPlayerName] = useState<string>(() => readStorage(LS_PLAYER_NAME) ?? '');
+  const [playerName, setPlayerName] = useState<string>(
+    () => readStorage(LS_PLAYER_NAME) ?? (isAutostartRequested() ? 'Santa Fan' : ''),
+  );
   const [selectedCountryId, setSelectedCountryId] = useState<string>(() => getInitialCountryId());
   const [savedTaps, setSavedTaps] = useState(0);
   const [bestCombo, setBestCombo] = useState(0);
@@ -174,11 +254,14 @@ function GlobalSantaApp() {
   const lastLeaderRef = useRef<string | null>(null);
 
   // UI tabs, sheets, chat, feedback
-  const [sideTab, setSideTab] = useState<'countries' | 'chat'>('countries');
-  const [mobileSheet, setMobileSheet] = useState<'countries' | 'chat' | null>(null);
+  const [drawerOpen, setDrawerOpen] = useState<'countries' | 'chat' | null>(null);
+  const drawerOpenRef = useRef(drawerOpen);
+  drawerOpenRef.current = drawerOpen;
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
   const [chatLoading, setChatLoading] = useState(false);
   const [chatError, setChatError] = useState<string | null>(null);
+  const [unreadChatCount, setUnreadChatCount] = useState(0);
+  const lastSeenMsgIdRef = useRef<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const [copied, setCopied] = useState(false);
@@ -187,16 +270,70 @@ function GlobalSantaApp() {
   const [nameModalOpen, setNameModalOpen] = useState(false);
   const [nameDraft, setNameDraft] = useState('');
 
+  // Enhanced UX & Mechanics state
+  const [tapPulseNonce, setTapPulseNonce] = useState(0);
+  const [votePopKey, setVotePopKey] = useState(0);
+  const [stealBanner, setStealBanner] = useState<{ text: string; key: number } | null>(null);
+  const stealBannerTimerRef = useRef<number | null>(null);
+  const [activeGift, setActiveGift] = useState<ActiveGift | null>(null);
+  const giftSeqRef = useRef(0);
+  const [progress, setProgress] = useState<StoredProgress>(() => loadStoredProgress());
+  const progressRef = useRef(progress);
+  progressRef.current = progress;
+  const [lastHeldMap, setLastHeldMap] = useState<Record<string, number>>(() => loadLastHeldMap());
+  const [comebackLeft, setComebackLeft] = useState<number>(0);
+  const comebackLeftRef = useRef(0);
+  comebackLeftRef.current = comebackLeft;
+
   useEffect(() => {
     sound.enabled = soundEnabled;
     writeStorage(LS_SOUND_ON, soundEnabled ? '1' : '0');
   }, [soundEnabled]);
+
+  useEffect(() => {
+    document.body.dataset.state = entered ? 'playing' : 'title';
+  }, [entered]);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
     if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
     toastTimerRef.current = window.setTimeout(() => setToast(null), 2400);
   }, []);
+
+  const recordProgress = useCallback(
+    (patch: Partial<Pick<StoredProgress, 'stealsCount' | 'turbosCount' | 'giftsClaimed'>>, extra?: { tappedCountry?: string; totalTaps?: number }) => {
+      const prev = progressRef.current;
+      const countriesSet = new Set(prev.countriesTapped);
+      if (extra?.tappedCountry) countriesSet.add(extra.tappedCountry);
+      const next: StoredProgress = {
+        stealsCount: prev.stealsCount + (patch.stealsCount ?? 0),
+        turbosCount: prev.turbosCount + (patch.turbosCount ?? 0),
+        giftsClaimed: prev.giftsClaimed + (patch.giftsClaimed ?? 0),
+        countriesTapped: Array.from(countriesSet),
+        unlocked: prev.unlocked,
+      };
+      const evalIds = evaluateAchievements({
+        totalTaps: extra?.totalTaps ?? savedTaps,
+        stealsCount: next.stealsCount,
+        turbosCount: next.turbosCount,
+        countriesTappedCount: next.countriesTapped.length,
+        giftsClaimed: next.giftsClaimed,
+      });
+      const newlyUnlocked = evalIds.filter((id) => !prev.unlocked.includes(id));
+      if (newlyUnlocked.length > 0) {
+        next.unlocked = Array.from(new Set([...prev.unlocked, ...newlyUnlocked]));
+        const firstDef = ACHIEVEMENTS.find((a) => a.id === newlyUnlocked[0]);
+        if (firstDef) {
+          sound.badge();
+          showToast(`Badge unlocked: ${firstDef.icon} ${firstDef.title}!`);
+        }
+      }
+      progressRef.current = next;
+      setProgress(next);
+      writeStorage(LS_ACHIEVEMENTS, JSON.stringify(next));
+    },
+    [savedTaps, showToast],
+  );
 
   // Sign in invisibly with Firebase Anonymous Auth (no registration UI)
   useEffect(() => {
@@ -254,6 +391,7 @@ function GlobalSantaApp() {
         setSantaState(nextMeta);
         if (nextMeta?.leaderId) {
           if (lastLeaderRef.current && lastLeaderRef.current !== nextMeta.leaderId) {
+            const prevCountry = getCountryById(lastLeaderRef.current);
             flightNonceRef.current += 1;
             setFlightEvent({
               fromId: lastLeaderRef.current,
@@ -262,7 +400,15 @@ function GlobalSantaApp() {
             });
             sound.takeover();
             const winner = getCountryById(nextMeta.leaderId);
-            showToast(`Santa is flying to ${winner.flag} ${winner.name}!`);
+            const bannerMsg = `${winner.flag} ${winner.name} stole Santa from ${prevCountry.flag} ${prevCountry.name}!`;
+            setStealBanner({ text: bannerMsg, key: flightNonceRef.current });
+            if (stealBannerTimerRef.current) window.clearTimeout(stealBannerTimerRef.current);
+            stealBannerTimerRef.current = window.setTimeout(() => setStealBanner(null), 4600);
+            setLastHeldMap((prev) => {
+              const updated = { ...prev, [nextMeta.leaderId]: Date.now() };
+              writeStorage(LS_COMEBACK, JSON.stringify(updated));
+              return updated;
+            });
           }
           lastLeaderRef.current = nextMeta.leaderId;
         }
@@ -288,16 +434,52 @@ function GlobalSantaApp() {
     };
   }, [entered, authReady, showToast]);
 
+  // Spawn Golden Gift periodically across the map
+  useEffect(() => {
+    if (!entered) return;
+    let spawnTimer = 0;
+    let expireTimer = 0;
+    const spawnGift = () => {
+      const randomCountry = COUNTRIES[Math.floor(Math.random() * COUNTRIES.length)];
+      const id = ++giftSeqRef.current;
+      const expiresAt = Date.now() + 18_000;
+      setActiveGift({ id, countryId: randomCountry.id, expiresAt });
+      expireTimer = window.setTimeout(() => {
+        setActiveGift((cur) => (cur?.id === id ? null : cur));
+      }, 18_000);
+      spawnTimer = window.setTimeout(spawnGift, 42_000);
+    };
+    spawnTimer = window.setTimeout(spawnGift, 18_000);
+    return () => {
+      window.clearTimeout(spawnTimer);
+      window.clearTimeout(expireTimer);
+    };
+  }, [entered]);
+
   // Subscribe to live chat of the currently selected country
   useEffect(() => {
     if (!entered || !authReady) return;
     setChatLoading(true);
     setChatError(null);
+    lastSeenMsgIdRef.current = null;
+    setUnreadChatCount(0);
     const unsub = subscribeCountryChat(
       selectedCountryId,
       (msgs) => {
         setChatMessages(msgs);
         setChatLoading(false);
+        const latest = msgs[msgs.length - 1];
+        if (!latest) return;
+        if (lastSeenMsgIdRef.current === null) {
+          lastSeenMsgIdRef.current = latest.id;
+          return;
+        }
+        if (latest.id !== lastSeenMsgIdRef.current) {
+          lastSeenMsgIdRef.current = latest.id;
+          if (drawerOpenRef.current !== 'chat') {
+            setUnreadChatCount((c) => Math.min(9, c + 1));
+          }
+        }
       },
       () => {
         setChatLoading(false);
@@ -306,6 +488,25 @@ function GlobalSantaApp() {
     );
     return unsub;
   }, [entered, authReady, selectedCountryId]);
+
+  useEffect(() => {
+    if (drawerOpen === 'chat') setUnreadChatCount(0);
+  }, [drawerOpen]);
+
+  // Refresh comeback boost grant when switching to an eligible non-leader country
+  useEffect(() => {
+    const isLeader = santaState?.leaderId === selectedCountryId;
+    const eligible = isComebackEligible({
+      isLeader,
+      lastHeldAtMs: lastHeldMap[selectedCountryId] ?? 0,
+      nowMs: Date.now(),
+    });
+    if (eligible) {
+      setComebackLeft(COMEBACK_TAPS_GRANT);
+    } else {
+      setComebackLeft(0);
+    }
+  }, [selectedCountryId, santaState?.leaderId, lastHeldMap]);
 
   // Merge server stats with optimistic pending taps
   const mergedStats = useMemo(() => {
@@ -385,6 +586,18 @@ function GlobalSantaApp() {
           setBestCombo((prev) => Math.max(prev, res.bestCombo));
           bestComboRef.current = Math.max(bestComboRef.current, res.bestCombo);
         }
+        if (res.tookOver) {
+          recordProgress({ stealsCount: 1 }, { totalTaps: res.totalTaps });
+          const winner = getCountryById(cid);
+          void sendCountryChatMessage({
+            countryId: cid,
+            playerId,
+            authorName: 'Santa Sleigh',
+            text: formatTakeoverAnnouncement(winner),
+          }).catch(() => {
+            // non-blocking celebratory chat notice
+          });
+        }
       }
     } catch {
       for (const [cid, delta] of snapshot) {
@@ -402,7 +615,7 @@ function GlobalSantaApp() {
         }, 1200);
       }
     }
-  }, [playerId, showToast]);
+  }, [playerId, showToast, recordProgress]);
 
   const scheduleFlush = useCallback(
     (immediate = false) => {
@@ -491,10 +704,27 @@ function GlobalSantaApp() {
   const handleTap = useCallback(() => {
     const now = Date.now();
     const currentlyTurbo = turboUntilMs > now;
+    const hasComeback = !currentlyTurbo && comebackLeftRef.current > 0;
     const nextCombo = combo + 1;
-    const mult = calcComboMultiplier(nextCombo, currentlyTurbo);
+    const mult = calcTapPower(nextCombo, currentlyTurbo, hasComeback);
+
+    if (hasComeback) {
+      setComebackLeft((prev) => {
+        const next = Math.max(0, prev - 1);
+        if (next === 0) {
+          setLastHeldMap((mapPrev) => {
+            const updated = { ...mapPrev, [selectedCountryId]: Date.now() };
+            writeStorage(LS_COMEBACK, JSON.stringify(updated));
+            return updated;
+          });
+        }
+        return next;
+      });
+    }
 
     setCombo(nextCombo);
+    setTapPulseNonce((n) => n + 1);
+    setVotePopKey((k) => k + 1);
     if (nextCombo > bestComboRef.current) {
       bestComboRef.current = nextCombo;
       setBestCombo(nextCombo);
@@ -512,6 +742,7 @@ function GlobalSantaApp() {
           setTurboUntilMs(now + TURBO_DURATION_MS);
           sound.turbo();
           showToast('TURBO ×5 for 6 seconds!');
+          recordProgress({ turbosCount: 1 });
           return 0;
         }
         return next;
@@ -520,7 +751,6 @@ function GlobalSantaApp() {
 
     sound.tap(nextCombo, currentlyTurbo || triggeredTurbo);
 
-    // Floating pop badge
     const popId = ++popSeqRef.current;
     setPops((prev) => [
       ...prev.slice(-8),
@@ -528,17 +758,19 @@ function GlobalSantaApp() {
         id: popId,
         text: `+${mult}`,
         xPct: 24 + Math.random() * 52,
-        isTurbo: currentlyTurbo || triggeredTurbo,
+        isTurbo: currentlyTurbo || triggeredTurbo || hasComeback,
       },
     ]);
     window.setTimeout(() => {
       setPops((prev) => prev.filter((p) => p.id !== popId));
     }, 660);
 
-    // Accumulate pending votes
     const cid = selectedCountryId;
     pendingRef.current[cid] = (pendingRef.current[cid] ?? 0) + mult;
     setPendingByCountry({ ...pendingRef.current });
+
+    const totalNow = savedTaps + Object.values(pendingRef.current).reduce((a, b) => a + b, 0);
+    recordProgress({}, { tappedCountry: cid, totalTaps: totalNow });
 
     const curServerVotes = serverStats.get(cid)?.votes ?? 0;
     const projectedVotes = curServerVotes + pendingRef.current[cid];
@@ -547,7 +779,39 @@ function GlobalSantaApp() {
       shouldTakeover(projectedVotes, santaState.leaderVotes, santaState.leaderId === cid);
 
     scheduleFlush(wouldTakeover);
-  }, [combo, scheduleFlush, selectedCountryId, santaState, serverStats, showToast, turboUntilMs]);
+  }, [combo, scheduleFlush, selectedCountryId, santaState, serverStats, showToast, turboUntilMs, savedTaps, recordProgress]);
+
+  const handleClaimGift = useCallback(
+    (giftId: number) => {
+      setActiveGift((cur) => (cur?.id === giftId ? null : cur));
+      const cid = selectedCountryId;
+      const now = Date.now();
+      pendingRef.current[cid] = (pendingRef.current[cid] ?? 0) + GOLDEN_GIFT_BONUS_VOTES;
+      setPendingByCountry({ ...pendingRef.current });
+      setTapPulseNonce((n) => n + 1);
+      setVotePopKey((k) => k + 1);
+      sound.gift();
+
+      if (turboUntilMs <= now) {
+        setTurboCharge((prev) => {
+          const next = prev + GOLDEN_GIFT_TURBO_CHARGE;
+          if (next >= TURBO_CHARGE_TARGET) {
+            setTurboUntilMs(now + TURBO_DURATION_MS);
+            sound.turbo();
+            recordProgress({ turbosCount: 1 });
+            return 0;
+          }
+          return next;
+        });
+      }
+
+      const totalNow = savedTaps + Object.values(pendingRef.current).reduce((a, b) => a + b, 0);
+      recordProgress({ giftsClaimed: 1 }, { tappedCountry: cid, totalTaps: totalNow });
+      showToast(`🎁 Golden Gift! +${GOLDEN_GIFT_BONUS_VOTES} votes & Turbo charge!`);
+      scheduleFlush(true);
+    },
+    [selectedCountryId, turboUntilMs, savedTaps, recordProgress, showToast, scheduleFlush],
+  );
 
   // Keyboard shortcut: Spacebar taps (unless typing in input)
   useEffect(() => {
@@ -638,204 +902,295 @@ function GlobalSantaApp() {
     );
   }
 
-  const activeMultiplier = calcComboMultiplier(combo, isTurbo);
+  const hasComeback = !isTurbo && comebackLeft > 0;
+  const activeMultiplier = calcTapPower(combo, isTurbo, hasComeback);
+  const sharePageUrl = buildCountryInviteUrl(
+    typeof window !== 'undefined' ? window.location.origin : 'https://xclaus.com',
+    selectedCountry.id,
+  );
+  const shareIntentUrl = buildTwitterShareUrl({
+    leader: leaderCountry,
+    currentReignSec,
+    pageUrl: sharePageUrl,
+  });
 
   return (
-    <div className="map-backdrop flex min-h-screen flex-col text-[#edf4fc] lg:h-screen lg:overflow-hidden">
+    <div className="map-backdrop flex h-dvh flex-col overflow-hidden text-[#fffaf0]">
       {/* Header */}
-      <header className="border-b border-white/10 bg-[#081523]/92 px-3 py-2.5 backdrop-blur sm:px-5">
-        <div className="mx-auto flex max-w-[1600px] flex-wrap items-center justify-between gap-2.5">
-          <div className="flex items-center gap-3">
+      <header className="border-b-2 border-[#ffe192]/20 bg-[#0b1d33]/95 px-3 py-2 sm:px-5">
+        <div className="flex items-center justify-between gap-2 sm:gap-3">
+          {/* Brand + Active Leader */}
+          <div className="flex min-w-0 items-center gap-2 sm:gap-3">
             <button
               type="button"
               onClick={() => setEntered(false)}
-              className="flex items-center gap-2 text-left transition hover:opacity-90"
+              className="flex shrink-0 items-center gap-2 text-left transition hover:opacity-90"
               title="Back to home"
             >
-              <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-gradient-to-br from-[#e04848] to-[#f4c152] text-sm shadow-lg">
+              <span className="flex h-8 w-8 items-center justify-center rounded-xl border-2 border-[#ffe192]/50 bg-gradient-to-b from-[#ff5f49] to-[#d42a2a] text-sm shadow-md sm:h-9 sm:w-9 sm:rounded-2xl sm:text-base">
                 🎅
               </span>
-              <span className="hidden text-sm font-extrabold tracking-tight sm:inline">
-                Global <span className="text-[#f4c152]">Santa</span>
+              <span className="font-display text-base font-bold tracking-tight sm:text-xl">
+                <span className="text-[#fffaf0]">x</span>
+                <span className="text-[#ffca45]">Claus</span>
               </span>
             </button>
 
-            <div className="h-6 w-px bg-white/12" />
+            <div className="h-6 w-0.5 shrink-0 rounded-full bg-white/15" />
 
-            <div className="flex items-center gap-2">
-              <div className="leading-tight">
-                <div className="flex items-center gap-1.5 text-xs font-bold text-[#ffe192] sm:text-sm">
+            <div className="flex min-w-0 items-center gap-2">
+              <div className="min-w-0 leading-tight">
+                <div className="font-display flex items-center gap-1 text-xs font-bold text-[#ffe88d] sm:gap-1.5 sm:text-base">
                   {leaderCountry ? (
                     <>
                       <span>{leaderCountry.flag}</span>
-                      <span className="max-w-[130px] truncate sm:max-w-[180px]">
+                      <span className="max-w-[88px] truncate sm:max-w-[200px]">
                         {leaderCountry.name}
                       </span>
                     </>
                   ) : (
-                    <span>Waiting for leader</span>
+                    <span className="truncate">Waiting</span>
                   )}
                 </div>
-                <div className="text-[10px] text-[#8ea8c2]">
+                <div className="hidden text-[11px] font-semibold text-[#9eb9d4] sm:block">
                   {leaderCountry ? 'Holding Santa · +10% shield' : 'Be the first country!'}
                 </div>
               </div>
-              <div className="rounded-lg border border-[#f4c152]/35 bg-[#f4c152]/12 px-2 py-1 text-xs font-bold text-[#ffe192] tabular-nums sm:text-sm">
+              <div className="font-display shrink-0 rounded-xl border-2 border-[#ffca45]/55 bg-[#ffca45]/15 px-2 py-0.5 text-xs font-bold text-[#ffe88d] tabular-nums sm:px-2.5 sm:py-1 sm:text-sm">
                 {formatDuration(currentReignSec)}
               </div>
             </div>
           </div>
 
-          {/* Top 5 strip */}
-          <div className="thin-scroll flex max-w-full items-center gap-1.5 overflow-x-auto pb-0.5">
-            <span className="mr-0.5 hidden shrink-0 items-center gap-1 text-[10px] font-semibold uppercase tracking-wide text-[#7f98b2] xl:inline-flex">
-              <Trophy className="h-3 w-3 text-[#f4c152]" />
-              Top 5
-            </span>
-            {top5.map((c, idx) => (
-              <button
-                key={c.id}
-                type="button"
-                onClick={() => handleSelectCountry(c.id)}
-                className={`flex shrink-0 items-center gap-1 rounded-lg border px-2 py-1 text-[11px] transition tabular-nums ${
-                  c.id === selectedCountryId
-                    ? 'border-[#3fb593]/75 bg-[#3fb593]/18 text-[#e7fbf5]'
-                    : c.isLeader
-                      ? 'border-[#f4c152]/60 bg-[#f4c152]/12 text-[#ffe192]'
-                      : 'border-white/10 bg-white/5 text-[#c5d6e6] hover:bg-white/10'
-                }`}
-                title={`${c.name} — ${formatDuration(c.holdSec)} · ${formatCount(c.votes)} votes`}
-              >
-                <span className="text-[10px] text-[#7f98b2]">{idx + 1}.</span>
-                <span>{c.flag}</span>
-                <span className="hidden max-w-[78px] truncate md:inline">{c.name}</span>
-                <span className="font-semibold">{formatDuration(c.holdSec)}</span>
-              </button>
-            ))}
+          {/* Right Controls: Profile + Audio + Black X Button */}
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setNameDraft(playerName);
+                setNameModalOpen(true);
+              }}
+              aria-label={`Edit player name (${playerName || 'Player'})`}
+              className="inline-flex items-center gap-1.5 rounded-xl border-2 border-white/15 bg-[#122b47] px-2.5 py-1.5 text-xs font-bold text-[#fffaf0] transition hover:border-[#ffca45]/50 hover:bg-[#18385c] sm:gap-2 sm:px-3"
+            >
+              <UserPen className="h-3.5 w-3.5 shrink-0 text-[#2ec492]" />
+              <span className="max-w-[60px] truncate sm:max-w-[110px]">
+                {playerName || 'Player'}
+              </span>
+              <span className="hidden text-[#a6c1db] tabular-nums sm:inline">
+                · {formatCount(savedTaps + pendingTotal)}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setSoundEnabled((v) => !v)}
+              aria-label={soundEnabled ? 'Mute sound' : 'Unmute sound'}
+              className="flex h-8 w-8 items-center justify-center rounded-xl border-2 border-white/15 bg-[#122b47] text-[#fffaf0] transition hover:border-[#ffca45]/50 hover:bg-[#18385c] sm:h-9 sm:w-9"
+            >
+              {soundEnabled ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />}
+            </button>
+            <a
+              href={X_PROFILE_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              title="@BakhRustamov"
+              aria-label="X (@BakhRustamov)"
+              className="flex h-8 items-center justify-center rounded-xl border-2 border-white/20 border-b-[3px] border-b-black bg-gradient-to-b from-[#23272f] to-[#08090c] px-2.5 text-white shadow transition hover:brightness-110 active:translate-y-[1px] sm:h-9 sm:px-3"
+            >
+              <svg viewBox="0 0 24 24" className="h-3.5 w-3.5 fill-current sm:h-4 sm:w-4" aria-hidden="true">
+                <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z" />
+              </svg>
+            </a>
           </div>
         </div>
       </header>
 
       {dbError && (
-        <div className="border-b border-[#e04848]/35 bg-[#e04848]/15 px-4 py-1.5 text-center text-xs text-[#ffb8b8]">
+        <div className="border-b-2 border-[#ef4444]/40 bg-[#ef4444]/15 px-4 py-1.5 text-center text-xs font-bold text-[#ffd2d2]">
           {dbError}
         </div>
       )}
 
-      {/* Main Content */}
-      <div className="mx-auto flex w-full max-w-[1600px] flex-1 flex-col gap-3 p-3 lg:min-h-0 lg:flex-row lg:p-4">
-        {/* Map Stage */}
-        <section className="panel-surface relative flex min-h-[255px] flex-col overflow-hidden rounded-2xl sm:min-h-[340px] lg:min-h-0 lg:flex-1">
-          <div className="pointer-events-none absolute top-3 left-3 z-10 flex items-center gap-2 rounded-lg border border-white/10 bg-[#07111d]/75 px-2.5 py-1 text-[11px] text-[#b2c7dc] backdrop-blur">
-            <Globe2 className="h-3.5 w-3.5 text-[#3fb593]" />
-            <span>199 countries · click a dot to select</span>
+      {/* Top 5 Leaders Bar (full width, clean edge-to-edge sub-strip) */}
+      <section
+        aria-label="Top 5 countries"
+        className="flex items-center gap-2 border-b border-white/10 bg-[#081829]/85 px-3 py-1.5 sm:px-5"
+      >
+        <span className="font-display inline-flex shrink-0 items-center gap-1 text-xs font-bold text-[#ffe88d]">
+          <Trophy className="h-3.5 w-3.5 text-[#ffca45]" />
+          <span className="hidden sm:inline">Top 5:</span>
+        </span>
+        <div className="thin-scroll flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto">
+          {top5.map((c, idx) => (
+            <button
+              key={c.id}
+              type="button"
+              onClick={() => handleSelectCountry(c.id)}
+              className={`flex shrink-0 items-center gap-1.5 rounded-xl border-2 px-2.5 py-1 text-xs font-bold transition tabular-nums ${
+                c.id === selectedCountryId
+                  ? 'border-[#2ec492] bg-[#2ec492]/20 text-[#e7fbf5]'
+                  : c.isLeader
+                    ? 'border-[#ffca45]/75 bg-[#ffca45]/16 text-[#ffe88d]'
+                    : 'border-white/12 bg-[#0b1f36]/80 text-[#d2e4f5] hover:border-white/25 hover:bg-white/10'
+              }`}
+              title={`${c.name} — ${formatDuration(c.holdSec)} · ${formatCount(c.votes)} votes`}
+            >
+              <span className="font-display text-[#ffca45]">{idx + 1}.</span>
+              <span className="text-sm leading-none">{c.flag}</span>
+              <span className="max-w-[92px] truncate">{c.name}</span>
+              <span className="font-display inline-flex items-center gap-0.5 text-[#a6c1db]">
+                <Clock className="h-3 w-3 opacity-80" />
+                {formatDuration(c.holdSec)}
+              </span>
+            </button>
+          ))}
+        </div>
+      </section>
+
+      {/* Main Content: Giant Full-Width Borderless Map + Bottom Cartoon Control Dock */}
+      <main className="flex min-h-0 flex-1 flex-col">
+        {/* Edge-to-Edge Full-Width World Map (NO side borders or card frames) */}
+        <section className="relative flex min-h-0 w-full flex-1 flex-col overflow-hidden">
+          <div className="pointer-events-none absolute top-2.5 left-3 z-10 flex items-center gap-1.5 rounded-xl border-2 border-[#ffe192]/25 bg-[#081829]/88 px-2.5 py-1 text-[11px] font-bold text-[#d2e4f5] sm:top-3 sm:left-4 sm:px-3 sm:text-xs">
+            <Globe2 className="h-3.5 w-3.5 text-[#2ec492]" />
+            <span>199 countries · click a dot</span>
           </div>
+          {stealBanner && (
+            <div
+              key={stealBanner.key}
+              className="animate-banner-in font-display pointer-events-none absolute top-11 left-1/2 z-20 max-w-[92vw] truncate rounded-2xl border-2 border-[#ffca45]/75 bg-[#0b1f36]/96 px-4 py-1.5 text-xs font-bold text-[#ffe88d] shadow-2xl sm:top-3 sm:text-sm"
+            >
+              {stealBanner.text}
+            </div>
+          )}
+          {activeGift && (
+            <div className="font-display pointer-events-none absolute bottom-3 left-3 z-10 inline-flex items-center gap-1.5 rounded-xl border-2 border-[#ffca45]/65 bg-[#081829]/92 px-2.5 py-1 text-[11px] font-bold text-[#ffe88d] shadow-lg sm:text-xs">
+              <Gift className="h-3.5 w-3.5 text-[#ffca45]" />
+              <span>Tap the Golden Gift! +{GOLDEN_GIFT_BONUS_VOTES}</span>
+            </div>
+          )}
           {santaState && (
-            <div className="pointer-events-none absolute top-3 right-3 z-10 rounded-lg border border-white/10 bg-[#07111d]/75 px-2.5 py-1 text-[11px] text-[#ffe192] tabular-nums backdrop-blur">
+            <div className="font-display pointer-events-none absolute top-2.5 right-3 z-10 rounded-xl border-2 border-[#ffca45]/35 bg-[#081829]/88 px-2.5 py-1 text-[11px] font-bold text-[#ffe88d] tabular-nums sm:top-3 sm:right-4 sm:px-3 sm:text-xs">
               Flights: {formatCount(santaState.flightsCount)}
             </div>
           )}
-          <div className="min-h-[255px] flex-1 sm:min-h-[340px] lg:min-h-0">
+          <div className="min-h-0 flex-1">
             <WorldMapCanvas
               rankedCountries={rankedCountries}
               leaderId={santaState?.leaderId ?? null}
               selectedId={selectedCountryId}
               flightEvent={flightEvent}
+              tapPulseNonce={tapPulseNonce}
+              isTurbo={isTurbo}
+              gift={activeGift}
               onSelectCountry={handleSelectCountry}
               onTapSelected={handleTap}
+              onClaimGift={(id) => handleClaimGift(id)}
             />
           </div>
         </section>
 
-        {/* Right Control Column */}
-        <aside className="flex w-full shrink-0 flex-col gap-3 lg:min-h-0 lg:w-[390px]">
-          {/* Selected Country + Tap Control Card */}
-          <div className="panel-surface rounded-2xl p-4">
-            <div className="flex items-start justify-between gap-3">
-              <div className="min-w-0">
-                <div className="text-[11px] text-[#8ea8c2]">Your country</div>
-                <div className="mt-0.5 flex items-center gap-2">
+        {/* Bottom Cartoon Control Dock */}
+        <section className="shrink-0 border-t-2 border-[#ffe192]/25 bg-[#0b1d33]/96 px-3 py-2.5 sm:px-5 sm:py-3">
+          <div className="mx-auto flex max-w-[1600px] flex-col gap-2 sm:gap-3 lg:flex-row lg:items-center lg:justify-between lg:gap-5">
+            {/* Selected Country + Takeover & Combo Bars */}
+            <div className="min-w-0 flex-1 lg:max-w-[440px]">
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex min-w-0 items-center gap-2">
                   <span className="text-2xl leading-none">{selectedCountry.flag}</span>
-                  <h2 className="truncate text-lg font-extrabold text-[#f4f8fd]">
-                    {selectedCountry.name}
-                  </h2>
+                  <div className="min-w-0">
+                    <h2 className="font-display truncate text-lg font-bold text-[#fffaf0]">
+                      {selectedCountry.name}
+                    </h2>
+                  </div>
+                </div>
+                <div className="flex shrink-0 items-baseline gap-2 tabular-nums">
+                  <span
+                    key={votePopKey}
+                    className={`font-display inline-block text-lg font-bold text-[#ffca45] ${
+                      votePopKey > 0 ? 'animate-vote-pop' : ''
+                    }`}
+                  >
+                    {formatCount(selectedCountry.votes)}
+                  </span>
+                  <span className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-[#9eb9d4]">
+                    <Clock className="h-3 w-3 opacity-80" />
+                    hold {formatDuration(selectedCountry.holdSec)}
+                  </span>
                 </div>
               </div>
-              <div className="shrink-0 text-right tabular-nums">
-                <div className="text-lg font-extrabold text-[#f4c152]">
-                  {formatCount(selectedCountry.votes)}
-                </div>
-                <div className="text-[10px] text-[#8ea8c2]">
-                  held {formatDuration(selectedCountry.holdSec)}
-                </div>
-              </div>
-            </div>
 
-            {/* +10% Takeover Progress */}
-            <div className="mt-3">
-              <div className="mb-1 flex items-center justify-between text-[11px]">
-                <span className={isSelectedLeader ? 'font-semibold text-[#ffe192]' : 'text-[#9cb3ca]'}>
-                  {isSelectedLeader
-                    ? 'Leader · +10% shield'
-                    : `To takeover: ${formatCount(Math.max(0, takeoverTarget - selectedCountry.votes))}`}
-                </span>
-                <span className="text-[#7f98b2] tabular-nums">
-                  {isSelectedLeader ? 'Santa is here!' : `need ${formatCount(takeoverTarget)}`}
-                </span>
+              {/* +10% Steal Progress */}
+              <div className="mt-1.5">
+                <div className="mb-1 flex items-center justify-between text-[11px] font-bold">
+                  <span className={isSelectedLeader ? 'text-[#ffe88d]' : 'text-[#b8d0e8]'}>
+                    {isSelectedLeader
+                      ? 'Leader · +10% shield active'
+                      : `To steal Santa (+10%): ${formatCount(Math.max(0, takeoverTarget - selectedCountry.votes))}`}
+                  </span>
+                  <span className="text-[#88a8c7] tabular-nums">
+                    {isSelectedLeader ? 'Santa is here!' : `need ${formatCount(takeoverTarget)}`}
+                  </span>
+                </div>
+                <div className="h-2.5 overflow-hidden rounded-full border border-white/15 bg-[#071423]">
+                  <div
+                    className={`candy-stripe h-full rounded-full transition-all duration-150 ${
+                      isSelectedLeader
+                        ? 'bg-gradient-to-r from-[#ffca45] to-[#ffe88d]'
+                        : 'bg-gradient-to-r from-[#2ec492] to-[#ffca45]'
+                    }`}
+                    style={{ width: `${progressPct}%` }}
+                  />
+                </div>
               </div>
-              <div className="h-2 overflow-hidden rounded-full bg-white/10">
+
+              {/* Combo / Turbo / Comeback meter */}
+              <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px] font-bold">
+                <span className="inline-flex items-center gap-1.5">
+                  {isTurbo ? (
+                    <span className="font-display inline-flex items-center gap-1 text-[#ffe88d]">
+                      <Flame className="h-3.5 w-3.5 text-[#ffca45]" />
+                      TURBO ×5 · {turboLeftSec.toFixed(1)}s
+                    </span>
+                  ) : (
+                    <span className="text-[#b8d0e8] tabular-nums">
+                      <Sparkles className="mr-1 inline h-3.5 w-3.5 text-[#2ec492]" />
+                      Combo: {combo} (×{activeMultiplier})
+                    </span>
+                  )}
+                  {hasComeback && (
+                    <span className="rounded-lg bg-[#2ec492]/20 px-1.5 py-0.5 text-[10px] font-extrabold text-[#7ce0c2] tabular-nums">
+                      Comeback ×2 · {comebackLeft}
+                    </span>
+                  )}
+                </span>
+                {!isTurbo && (
+                  <span className="text-[#88a8c7] tabular-nums">
+                    Charge {Math.min(100, turboCharge)}%
+                  </span>
+                )}
+              </div>
+              <div className="mt-1 h-1.5 overflow-hidden rounded-full border border-white/10 bg-[#071423]">
                 <div
-                  className={`h-full rounded-full transition-all duration-150 ${
-                    isSelectedLeader
-                      ? 'bg-gradient-to-r from-[#f4c152] to-[#ffe192]'
-                      : 'bg-gradient-to-r from-[#3fb593] to-[#f4c152]'
+                  className={`h-full rounded-full transition-all duration-100 ${
+                    isTurbo
+                      ? 'bg-gradient-to-r from-[#ef4444] via-[#ffca45] to-[#ffe88d]'
+                      : 'bg-gradient-to-r from-[#2ec492] to-[#63ebb8]'
                   }`}
-                  style={{ width: `${progressPct}%` }}
+                  style={{
+                    width: `${isTurbo ? Math.min(100, (turboLeftSec / (TURBO_DURATION_MS / 1000)) * 100) : Math.min(100, turboCharge)}%`,
+                  }}
                 />
               </div>
             </div>
 
-            {/* Combo / Turbo meter */}
-            <div className="mt-3 flex items-center justify-between gap-2 text-[11px]">
-              <span className="inline-flex items-center gap-1 font-semibold">
-                {isTurbo ? (
-                  <span className="inline-flex items-center gap-1 text-[#ffe192]">
-                    <Flame className="h-3.5 w-3.5 text-[#f4c152]" />
-                    TURBO ×5 · {turboLeftSec.toFixed(1)}s
-                  </span>
-                ) : (
-                  <span className="text-[#9cb3ca] tabular-nums">
-                    <Sparkles className="mr-1 inline h-3.5 w-3.5 text-[#3fb593]" />
-                    Combo: {combo} (×{activeMultiplier})
-                  </span>
-                )}
-              </span>
-              {!isTurbo && (
-                <span className="text-[#7f98b2] tabular-nums">
-                  Charge {Math.min(100, turboCharge)}%
-                </span>
-              )}
-            </div>
-            <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-white/8">
-              <div
-                className={`h-full rounded-full transition-all duration-100 ${
-                  isTurbo
-                    ? 'bg-gradient-to-r from-[#e04848] via-[#f4c152] to-[#ffe192]'
-                    : 'bg-gradient-to-r from-[#3fb593] to-[#5ee2ba]'
-                }`}
-                style={{
-                  width: `${isTurbo ? Math.min(100, (turboLeftSec / (TURBO_DURATION_MS / 1000)) * 100) : Math.min(100, turboCharge)}%`,
-                }}
-              />
-            </div>
-
-            {/* Main Tap Button */}
-            <div className="relative mt-3.5">
+            {/* Center Primary Tap CTA */}
+            <div className="relative shrink-0 lg:w-[270px]">
               {pops.map((p) => (
                 <span
                   key={p.id}
-                  className={`animate-float-pop pointer-events-none absolute -top-2 z-20 font-extrabold drop-shadow ${
-                    p.isTurbo ? 'text-xl text-[#ffe192]' : 'text-lg text-white'
+                  className={`font-display animate-float-pop pointer-events-none absolute -top-3 z-20 font-bold drop-shadow ${
+                    p.isTurbo ? 'text-2xl text-[#ffe88d]' : 'text-xl text-white'
                   }`}
                   style={{ left: `${p.xPct}%` }}
                 >
@@ -845,163 +1200,123 @@ function GlobalSantaApp() {
               <button
                 type="button"
                 onClick={handleTap}
-                className={`santa-tap-btn flex w-full items-center justify-center gap-2 rounded-2xl py-4 text-base font-extrabold tracking-tight text-white sm:text-lg ${
+                className={`santa-tap-btn flex w-full items-center justify-center gap-2.5 rounded-2xl px-6 py-3.5 text-lg font-bold text-white sm:py-4 ${
                   isTurbo ? 'santa-tap-btn-turbo' : ''
                 }`}
               >
                 <span>Summon Santa</span>
-                <span className="rounded-lg bg-black/20 px-2 py-0.5 text-sm tabular-nums">
+                <span className="rounded-xl bg-black/25 px-2.5 py-0.5 text-sm tabular-nums">
                   +{activeMultiplier}
                 </span>
               </button>
             </div>
-          </div>
 
-          {/* Mobile Action Buttons to open Country Picker / Chat sheets */}
-          <div className="grid grid-cols-2 gap-2.5 lg:hidden">
-            <button
-              type="button"
-              onClick={() => setMobileSheet('countries')}
-              className="panel-surface flex items-center justify-center gap-2 rounded-xl py-3 text-sm font-semibold text-[#edf4fc]"
-            >
-              <Globe2 className="h-4 w-4 text-[#f4c152]" />
-              <span>Countries (199)</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setMobileSheet('chat')}
-              className="panel-surface flex items-center justify-center gap-2 rounded-xl py-3 text-sm font-semibold text-[#edf4fc]"
-            >
-              <MessageCircle className="h-4 w-4 text-[#3fb593]" />
-              <span>Chat {selectedCountry.flag}</span>
-            </button>
-          </div>
-
-          {/* Desktop Tabbed Panel: Countries (199) / Country Chat */}
-          <div className="panel-surface hidden min-h-0 flex-1 flex-col overflow-hidden rounded-2xl p-3 lg:flex">
-            <div className="mb-2.5 grid grid-cols-2 gap-1 rounded-xl bg-[#07111d]/80 p-1">
+            {/* Right Utility Controls: Countries (199), Chat + Unread Badge, Copy Report, Share on X */}
+            <div className="grid grid-cols-2 gap-1.5 sm:flex sm:flex-wrap sm:items-center sm:justify-end sm:gap-2">
               <button
                 type="button"
-                onClick={() => setSideTab('countries')}
-                className={`flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-semibold transition ${
-                  sideTab === 'countries'
-                    ? 'bg-[#1a3450] text-[#f4c152] shadow'
-                    : 'text-[#8ea8c2] hover:text-white'
-                }`}
+                onClick={() => setDrawerOpen('countries')}
+                className="panel-surface font-display inline-flex items-center justify-center gap-1.5 rounded-xl border-b-[3px] px-2.5 py-2 text-xs font-bold text-[#fffaf0] transition hover:border-[#ffca45]/60 sm:px-3 sm:py-2.5"
               >
-                <Globe2 className="h-3.5 w-3.5" />
-                <span>Countries (199)</span>
+                <Globe2 className="h-3.5 w-3.5 shrink-0 text-[#ffca45]" />
+                <span className="truncate">Countries</span>
               </button>
               <button
                 type="button"
-                onClick={() => setSideTab('chat')}
-                className={`flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-semibold transition ${
-                  sideTab === 'chat'
-                    ? 'bg-[#1a3450] text-[#7ce0c2] shadow'
-                    : 'text-[#8ea8c2] hover:text-white'
-                }`}
+                onClick={() => setDrawerOpen('chat')}
+                className="panel-surface font-display relative inline-flex items-center justify-center gap-1.5 rounded-xl border-b-[3px] px-2.5 py-2 text-xs font-bold text-[#fffaf0] transition hover:border-[#2ec492]/60 sm:px-3 sm:py-2.5"
               >
-                <MessageCircle className="h-3.5 w-3.5" />
-                <span>Chat {selectedCountry.flag}</span>
+                <MessageCircle className="h-3.5 w-3.5 shrink-0 text-[#2ec492]" />
+                <span className="truncate">Chat {selectedCountry.flag}</span>
+                {unreadChatCount > 0 && (
+                  <span className="absolute -top-1.5 -right-1.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[#ef4444] px-1 text-[10px] font-bold text-white shadow">
+                    {unreadChatCount}
+                  </span>
+                )}
               </button>
-            </div>
-
-            <div className="min-h-0 flex-1">
-              {sideTab === 'countries' ? (
-                <CountryPicker
-                  rankedCountries={rankedCountries}
-                  selectedId={selectedCountryId}
-                  onSelect={handleSelectCountry}
-                />
-              ) : (
-                <CountryChat
-                  country={selectedCountry}
-                  messages={chatMessages}
-                  loading={chatLoading}
-                  errorText={chatError}
-                  currentPlayerId={playerId}
-                  onSend={handleSendChat}
-                />
-              )}
+              <button
+                type="button"
+                onClick={handleCopyReport}
+                className="font-display inline-flex items-center justify-center gap-1.5 rounded-xl border-b-[3px] border-[#9a5c08] bg-gradient-to-b from-[#ffca45] to-[#e69f19] px-2.5 py-2 text-xs font-bold text-[#2b1702] shadow transition hover:brightness-105 active:translate-y-[1px] sm:px-3 sm:py-2.5"
+              >
+                {copied ? (
+                  <Check className="h-3.5 w-3.5 shrink-0" />
+                ) : (
+                  <Copy className="h-3.5 w-3.5 shrink-0" />
+                )}
+                <span className="truncate">{copied ? 'Copied!' : 'Copy report'}</span>
+              </button>
+              <a
+                href={shareIntentUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-label="Share your race on X"
+                className="font-display inline-flex items-center justify-center gap-1.5 rounded-xl border-2 border-white/20 border-b-[3px] border-b-black bg-gradient-to-b from-[#23272f] to-[#08090c] px-2.5 py-2 text-xs font-bold text-white shadow transition hover:brightness-110 active:translate-y-[1px] sm:px-3 sm:py-2.5"
+              >
+                <svg viewBox="0 0 24 24" className="h-3.5 w-3.5 shrink-0 fill-current" aria-hidden="true">
+                  <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z" />
+                </svg>
+                <span className="truncate">Share</span>
+              </a>
             </div>
           </div>
-        </aside>
-      </div>
+        </section>
+      </main>
 
-      {/* Footer */}
-      <footer className="border-t border-white/10 bg-[#081523]/92 px-3 py-2 backdrop-blur sm:px-5">
-        <div className="mx-auto flex max-w-[1600px] flex-wrap items-center justify-between gap-2">
-          <button
-            type="button"
-            onClick={() => {
-              setNameDraft(playerName);
-              setNameModalOpen(true);
-            }}
-            className="inline-flex items-center gap-2 rounded-lg border border-white/10 bg-white/5 px-2.5 py-1.5 text-xs text-[#c5d6e6] transition hover:bg-white/10"
-          >
-            <UserPen className="h-3.5 w-3.5 text-[#3fb593]" />
-            <span className="max-w-[130px] truncate font-semibold text-[#edf4fc]">
-              {playerName || 'Player'}
-            </span>
-            <span className="text-[#7f98b2] tabular-nums">
-              {formatCount(savedTaps + pendingTotal)} taps
-            </span>
-          </button>
-
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={handleCopyReport}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[#f4c152]/40 bg-[#f4c152]/12 px-3 py-1.5 text-xs font-semibold text-[#ffe192] transition hover:bg-[#f4c152]/20"
-            >
-              {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-              <span>Copy chat report</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setSoundEnabled((v) => !v)}
-              aria-label={soundEnabled ? 'Mute sound' : 'Unmute sound'}
-              className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/10 bg-white/5 text-[#c5d6e6] transition hover:bg-white/10"
-            >
-              {soundEnabled ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />}
-            </button>
-          </div>
-        </div>
-      </footer>
-
-      {/* Mobile Bottom Sheet */}
-      {mobileSheet && (
+      {/* Countries / Country Chat Drawer (Slide-over on Desktop, Bottom Sheet on Mobile) */}
+      {drawerOpen && (
         <div
-          className="fixed inset-0 z-40 flex items-end bg-black/60 backdrop-blur-sm lg:hidden"
-          onClick={() => setMobileSheet(null)}
+          className="fixed inset-0 z-40 flex items-end bg-black/60 lg:items-stretch lg:justify-end"
+          onClick={() => setDrawerOpen(null)}
         >
           <div
-            className="animate-sheet-up panel-surface flex h-[76vh] w-full flex-col rounded-t-3xl p-4"
+            className="animate-sheet-up cartoon-card flex h-[78vh] w-full flex-col rounded-t-3xl p-4 lg:h-full lg:w-[420px] lg:rounded-none lg:rounded-l-3xl"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="mb-3 flex items-center justify-between">
-              <h3 className="text-base font-bold text-[#f4f8fd]">
-                {mobileSheet === 'countries'
-                  ? 'All World Countries (199)'
-                  : `Chat: ${selectedCountry.flag} ${selectedCountry.name}`}
-              </h3>
+            <div className="mb-3 flex items-center justify-between gap-2">
+              <div className="grid flex-1 grid-cols-2 gap-1.5 rounded-2xl border-2 border-white/10 bg-[#081829]/85 p-1">
+                <button
+                  type="button"
+                  onClick={() => setDrawerOpen('countries')}
+                  className={`font-display flex items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-bold transition ${
+                    drawerOpen === 'countries'
+                      ? 'bg-[#1a3b5c] text-[#ffe88d] shadow'
+                      : 'text-[#9eb9d4] hover:text-white'
+                  }`}
+                >
+                  <Globe2 className="h-3.5 w-3.5" />
+                  <span>Countries (199)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDrawerOpen('chat')}
+                  className={`font-display flex items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-bold transition ${
+                    drawerOpen === 'chat'
+                      ? 'bg-[#1a3b5c] text-[#7ce0c2] shadow'
+                      : 'text-[#9eb9d4] hover:text-white'
+                  }`}
+                >
+                  <MessageCircle className="h-3.5 w-3.5" />
+                  <span>Chat {selectedCountry.flag}</span>
+                </button>
+              </div>
               <button
                 type="button"
-                onClick={() => setMobileSheet(null)}
+                onClick={() => setDrawerOpen(null)}
                 aria-label="Close"
-                className="rounded-lg p-1.5 text-[#92abc4] hover:bg-white/10 hover:text-white"
+                className="rounded-xl p-2 text-[#9eb9d4] hover:bg-white/10 hover:text-white"
               >
                 <X className="h-5 w-5" />
               </button>
             </div>
             <div className="min-h-0 flex-1">
-              {mobileSheet === 'countries' ? (
+              {drawerOpen === 'countries' ? (
                 <CountryPicker
                   rankedCountries={rankedCountries}
                   selectedId={selectedCountryId}
                   onSelect={(id) => {
                     handleSelectCountry(id);
-                    setMobileSheet(null);
+                    setDrawerOpen(null);
                   }}
                 />
               ) : (
@@ -1019,20 +1334,23 @@ function GlobalSantaApp() {
         </div>
       )}
 
-      {/* Rename Modal */}
+      {/* Player Profile & Badges Modal */}
       {nameModalOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-sm"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
           onClick={() => setNameModalOpen(false)}
         >
           <form
             onSubmit={handleRenameSubmit}
             onClick={(e) => e.stopPropagation()}
-            className="panel-surface w-full max-w-sm rounded-2xl p-5"
+            className="cartoon-card w-full max-w-md rounded-3xl p-5"
           >
-            <h3 className="text-base font-bold text-[#f4f8fd]">Change player name</h3>
-            <p className="mt-1 text-xs text-[#8ea8c2]">
-              Your taps and combo record remain saved in the database.
+            <h3 className="font-display text-lg font-bold text-[#fffaf0]">
+              Player profile &amp; badges
+            </h3>
+            <p className="mt-1 text-xs font-semibold text-[#9eb9d4]">
+              Your taps ({formatCount(savedTaps + pendingTotal)}) and best combo ({bestCombo}) stay
+              saved automatically.
             </p>
             <input
               type="text"
@@ -1040,19 +1358,50 @@ function GlobalSantaApp() {
               maxLength={MAX_NAME_LENGTH}
               value={nameDraft}
               onChange={(e) => setNameDraft(e.target.value)}
-              className="mt-3 w-full rounded-xl border border-white/15 bg-[#07111d]/85 px-3 py-2.5 text-sm text-[#edf4fc] outline-none focus:border-[#f4c152]/70"
+              className="mt-3 w-full rounded-2xl border-2 border-white/15 bg-[#081829]/90 px-3.5 py-2.5 text-sm font-semibold text-[#fffaf0] outline-none focus:border-[#ffca45]"
             />
+
+            <div className="mt-4">
+              <div className="font-display mb-2 flex items-center justify-between text-xs font-bold text-[#ffe88d]">
+                <span>Badges</span>
+                <span className="tabular-nums">
+                  {progress.unlocked.length}/{ACHIEVEMENTS.length}
+                </span>
+              </div>
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                {ACHIEVEMENTS.map((a) => {
+                  const unlocked = progress.unlocked.includes(a.id);
+                  return (
+                    <div
+                      key={a.id}
+                      className={`rounded-2xl border-2 p-2.5 text-center transition ${
+                        unlocked
+                          ? 'border-[#ffca45]/60 bg-[#ffca45]/14 text-[#fffaf0]'
+                          : 'border-white/10 bg-[#081829]/60 text-[#6e8ba8] opacity-65'
+                      }`}
+                    >
+                      <div className="text-xl leading-none">{a.icon}</div>
+                      <div className="font-display mt-1 text-[11px] font-bold">{a.title}</div>
+                      <div className="mt-0.5 text-[10px] leading-tight font-semibold opacity-80">
+                        {a.desc}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
             <div className="mt-4 flex justify-end gap-2">
               <button
                 type="button"
                 onClick={() => setNameModalOpen(false)}
-                className="rounded-xl px-4 py-2 text-xs font-semibold text-[#92abc4] hover:text-white"
+                className="rounded-xl px-4 py-2 text-xs font-bold text-[#9eb9d4] hover:text-white"
               >
                 Cancel
               </button>
               <button
                 type="submit"
-                className="rounded-xl bg-[#3fb593] px-4 py-2 text-xs font-bold text-[#06141a] hover:brightness-110"
+                className="cartoon-btn-green rounded-xl px-5 py-2 text-xs font-bold"
               >
                 Save
               </button>
@@ -1063,7 +1412,7 @@ function GlobalSantaApp() {
 
       {/* Toast */}
       {toast && (
-        <div className="animate-toast-in pointer-events-none fixed bottom-16 left-1/2 z-50 max-w-[90vw] rounded-xl border border-[#f4c152]/40 bg-[#0d1d30]/95 px-4 py-2 text-xs font-semibold text-[#ffe192] shadow-2xl backdrop-blur">
+        <div className="animate-toast-in font-display pointer-events-none fixed bottom-20 left-1/2 z-50 max-w-[90vw] rounded-2xl border-2 border-[#ffca45]/60 bg-[#0d1f35]/95 px-4 py-2 text-xs font-bold text-[#ffe88d] shadow-2xl">
           {toast}
         </div>
       )}

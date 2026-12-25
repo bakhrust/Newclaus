@@ -57,6 +57,6 @@ if (isMain) {
   const port = Number(process.env.PORT) || 3000;
   const app = createApp();
   app.listen(port, '0.0.0.0', () => {
-    console.log(`Global Santa server listening on port ${port}`);
+    console.log(`xClaus server listening on port ${port}`);
   });
 }

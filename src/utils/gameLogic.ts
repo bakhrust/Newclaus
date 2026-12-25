@@ -7,6 +7,80 @@ export const MAX_CHAT_TEXT_LENGTH = 240;
 export const TURBO_CHARGE_TARGET = 100;
 export const TURBO_DURATION_MS = 6000;
 export const COMBO_RESET_MS = 1400;
+export const X_PROFILE_URL = 'https://x.com/BakhRustamov';
+export const GOLDEN_GIFT_BONUS_VOTES = 25;
+export const GOLDEN_GIFT_TURBO_CHARGE = 45;
+export const COMEBACK_TAPS_GRANT = 20;
+export const COMEBACK_COOLDOWN_MS = 30 * 60 * 1000;
+
+export type AchievementId =
+  | 'first_steal'
+  | 'taps_100'
+  | 'turbo_master'
+  | 'world_traveler'
+  | 'gift_hunter';
+
+export interface AchievementDef {
+  id: AchievementId;
+  title: string;
+  desc: string;
+  icon: string;
+}
+
+export const ACHIEVEMENTS: ReadonlyArray<AchievementDef> = [
+  { id: 'first_steal', title: 'First Steal', desc: 'Steal Santa for any country', icon: '🛷' },
+  { id: 'taps_100', title: '100 Taps', desc: 'Reach 100 total taps', icon: '✨' },
+  { id: 'turbo_master', title: 'Turbo Master', desc: 'Activate TURBO ×5', icon: '🔥' },
+  { id: 'world_traveler', title: 'World Traveler', desc: 'Tap for 3+ countries', icon: '🌍' },
+  { id: 'gift_hunter', title: 'Gift Hunter', desc: 'Catch a Golden Gift', icon: '🎁' },
+];
+
+export interface AchievementStats {
+  totalTaps: number;
+  stealsCount: number;
+  turbosCount: number;
+  countriesTappedCount: number;
+  giftsClaimed: number;
+}
+
+export function evaluateAchievements(stats: AchievementStats): AchievementId[] {
+  const unlocked: AchievementId[] = [];
+  if (stats.stealsCount >= 1) unlocked.push('first_steal');
+  if (stats.totalTaps >= 100) unlocked.push('taps_100');
+  if (stats.turbosCount >= 1) unlocked.push('turbo_master');
+  if (stats.countriesTappedCount >= 3) unlocked.push('world_traveler');
+  if (stats.giftsClaimed >= 1) unlocked.push('gift_hunter');
+  return unlocked;
+}
+
+export function isComebackEligible(params: {
+  isLeader: boolean;
+  lastHeldAtMs: number;
+  nowMs: number;
+}): boolean {
+  if (params.isLeader) return false;
+  if (params.lastHeldAtMs <= 0) return true;
+  return params.nowMs - params.lastHeldAtMs >= COMEBACK_COOLDOWN_MS;
+}
+
+export function calcTapPower(
+  combo: number,
+  isTurbo: boolean,
+  hasComeback: boolean,
+): number {
+  const base = calcComboMultiplier(combo, isTurbo);
+  return hasComeback && !isTurbo ? base * 2 : base;
+}
+
+export function formatTakeoverAnnouncement(country: CountryDef): string {
+  return `🎉 Santa just arrived in ${country.flag} ${country.name}! Keep tapping to defend the sleigh!`;
+}
+
+export function buildCountryInviteUrl(baseUrl: string, countryId: string): string {
+  const safeBase = baseUrl.replace(/\/+$/, '');
+  if (!isValidCountryCode(countryId)) return safeBase;
+  return `${safeBase}/?country=${countryId}`;
+}
 
 export interface CountryStats {
   countryId: string;
@@ -160,7 +234,7 @@ export function buildChatReport(params: {
     .join('\n');
 
   return [
-    '🎄 Global Santa — Live Report',
+    '🎄 xClaus — Live Report',
     leaderLine,
     `✈️ Flights: ${formatCount(flightsCount)}`,
     '',
@@ -170,3 +244,21 @@ export function buildChatReport(params: {
     `🙋 ${playerName} (${playerCountry.flag} ${playerCountry.name}): ${formatCount(playerTaps)} taps`,
   ].join('\n');
 }
+
+export function buildTwitterShareUrl(params: {
+  leader: RankedCountry | null;
+  currentReignSec: number;
+  pageUrl: string;
+}): string {
+  const { leader, currentReignSec, pageUrl } = params;
+  const text = leader
+    ? `🎅 Santa is visiting ${leader.flag} ${leader.name} (${formatDuration(currentReignSec)} held)! Tap for your country & steal the sleigh on xClaus 🎄✨`
+    : '🎄 Race all 199 countries to summon Santa with the +10% rule on xClaus! 🎅✨';
+
+  const search = new URLSearchParams({
+    text,
+    url: pageUrl,
+  });
+  return `https://x.com/intent/tweet?${search.toString()}`;
+}
+
