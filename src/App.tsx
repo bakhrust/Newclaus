@@ -1391,6 +1391,30 @@ function GlobalSantaApp() {
               </div>
             </div>
 
+            <div className="mt-4 flex items-center gap-3 rounded-2xl border-2 border-white/12 bg-[#081829]/75 p-2.5">
+              <img
+                src="/xclaus-story-ru.jpg"
+                alt="Баннер xClaus для сторис Instagram"
+                referrerPolicy="no-referrer"
+                className="h-16 w-9 shrink-0 rounded-lg border border-white/20 object-cover"
+              />
+              <div className="min-w-0 flex-1">
+                <div className="font-display text-xs font-bold text-[#fffaf0]">
+                  Instagram Story (9:16)
+                </div>
+                <div className="text-[10px] font-semibold text-[#9eb9d4]">
+                  Готовый баннер на русском
+                </div>
+              </div>
+              <a
+                href="/xclaus-story-ru.jpg"
+                download="xclaus-story-ru.jpg"
+                className="font-display shrink-0 rounded-xl border-b-[2px] border-[#9a5c08] bg-gradient-to-b from-[#ffca45] to-[#e69f19] px-3 py-1.5 text-[11px] font-bold text-[#2b1702] shadow transition hover:brightness-105"
+              >
+                Скачать
+              </a>
+            </div>
+
             <div className="mt-4 flex justify-end gap-2">
               <button
                 type="button"

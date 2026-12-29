@@ -268,7 +268,7 @@ export function LandingScreen({
         </h1>
 
         <p className="mt-4 max-w-xl text-balance text-base leading-relaxed font-semibold text-[#d2e4f5] sm:text-lg">
-          A live Christmas sleigh race across all 199 countries. Tap for your country, steal Santa
+          A live New Year sleigh race across all 199 countries. Tap for your country, steal Santa
           with the +10% rule, and celebrate in live country chat!
         </p>
 

@@ -33,15 +33,15 @@ export function createApp() {
 
     let html = fs.readFileSync(indexPath, 'utf8');
     if (origin) {
-      const imageUrl = `${origin}/og-santa-v3.jpg`;
-      const pageUrl = `${origin}/`;
+      const imageUrl = `${origin}/og-santa-v3.jpg?v=3`;
+      const pageUrl = `${origin}/?v=3`;
       html = html
         .replace(/__OG_IMAGE_URL__/g, imageUrl)
         .replace(/__OG_PAGE_URL__/g, pageUrl);
     } else {
       html = html
-        .replace(/__OG_IMAGE_URL__/g, '/og-santa-v3.jpg')
-        .replace(/__OG_PAGE_URL__/g, '/');
+        .replace(/__OG_IMAGE_URL__/g, '/og-santa-v3.jpg?v=3')
+        .replace(/__OG_PAGE_URL__/g, '/?v=3');
     }
 
     res.setHeader('Content-Type', 'text/html; charset=utf-8');

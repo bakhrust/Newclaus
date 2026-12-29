@@ -78,8 +78,8 @@ export function formatTakeoverAnnouncement(country: CountryDef): string {
 
 export function buildCountryInviteUrl(baseUrl: string, countryId: string): string {
   const safeBase = baseUrl.replace(/\/+$/, '');
-  if (!isValidCountryCode(countryId)) return safeBase;
-  return `${safeBase}/?country=${countryId}`;
+  if (!isValidCountryCode(countryId)) return `${safeBase}/?v=3`;
+  return `${safeBase}/?country=${countryId}&v=3`;
 }
 
 export interface CountryStats {
