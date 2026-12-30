@@ -78,8 +78,8 @@ export function formatTakeoverAnnouncement(country: CountryDef): string {
 
 export function buildCountryInviteUrl(baseUrl: string, countryId: string): string {
   const safeBase = baseUrl.replace(/\/+$/, '');
-  if (!isValidCountryCode(countryId)) return `${safeBase}/?v=3`;
-  return `${safeBase}/?country=${countryId}&v=3`;
+  if (!isValidCountryCode(countryId)) return `${safeBase}/?v=4`;
+  return `${safeBase}/?country=${countryId}&v=4`;
 }
 
 export interface CountryStats {
@@ -252,8 +252,8 @@ export function buildTwitterShareUrl(params: {
 }): string {
   const { leader, currentReignSec, pageUrl } = params;
   const text = leader
-    ? `🎅 Santa is visiting ${leader.flag} ${leader.name} (${formatDuration(currentReignSec)} held)! Tap for your country & steal the sleigh on xClaus 🎄✨`
-    : '🎄 Race all 199 countries to summon Santa with the +10% rule on xClaus! 🎅✨';
+    ? `🎅 Santa is visiting ${leader.flag} ${leader.name} (${formatDuration(currentReignSec)} held)! Join the New Year map battle & steal the sleigh on xClaus 🎄✨`
+    : '🎄 New Year map battle across all 199 countries — summon Santa with the +10% rule on xClaus! 🎅✨';
 
   const search = new URLSearchParams({
     text,

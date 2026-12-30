@@ -31,17 +31,26 @@ export function createApp() {
     const isLocal = rawHost.startsWith('localhost') || rawHost.startsWith('127.0.0.1');
     const origin = rawHost ? `${isLocal ? 'http' : 'https'}://${rawHost}` : '';
 
+    const params = new URLSearchParams();
+    const rawCountry = String(req.query?.country || '').toUpperCase();
+    if (/^[A-Z]{2}$/.test(rawCountry)) {
+      params.set('country', rawCountry);
+    }
+    const rawV = String(req.query?.v || '');
+    params.set('v', /^[a-zA-Z0-9_-]{1,12}$/.test(rawV) ? rawV : '4');
+    const querySuffix = `?${params.toString()}`;
+
     let html = fs.readFileSync(indexPath, 'utf8');
     if (origin) {
-      const imageUrl = `${origin}/og-santa-v3.jpg?v=3`;
-      const pageUrl = `${origin}/?v=3`;
+      const imageUrl = `${origin}/og-santa-v4.jpg?v=4`;
+      const pageUrl = `${origin}/${querySuffix}`;
       html = html
         .replace(/__OG_IMAGE_URL__/g, imageUrl)
         .replace(/__OG_PAGE_URL__/g, pageUrl);
     } else {
       html = html
-        .replace(/__OG_IMAGE_URL__/g, '/og-santa-v3.jpg?v=3')
-        .replace(/__OG_PAGE_URL__/g, '/?v=3');
+        .replace(/__OG_IMAGE_URL__/g, '/og-santa-v4.jpg?v=4')
+        .replace(/__OG_PAGE_URL__/g, `/${querySuffix}`);
     }
 
     res.setHeader('Content-Type', 'text/html; charset=utf-8');

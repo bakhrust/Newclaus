@@ -191,8 +191,8 @@ test('comeback boost, tap power, takeover message, and invite URLs work', () => 
   assert.equal(calcTapPower(0, false, true), 2);
   assert.equal(calcTapPower(8, false, true), 4);
   assert.equal(calcTapPower(0, true, true), 5);
-  assert.equal(buildCountryInviteUrl('https://xclaus.com/', 'AM'), 'https://xclaus.com/?country=AM&v=3');
-  assert.equal(buildCountryInviteUrl('https://xclaus.com', 'invalid'), 'https://xclaus.com/?v=3');
+  assert.equal(buildCountryInviteUrl('https://xclaus.com/', 'AM'), 'https://xclaus.com/?country=AM&v=4');
+  assert.equal(buildCountryInviteUrl('https://xclaus.com', 'invalid'), 'https://xclaus.com/?v=4');
   const msg = formatTakeoverAnnouncement(COUNTRIES.find((c) => c.id === 'AM')!);
   assert.ok(msg.includes('Armenia'));
   assert.ok(msg.startsWith('🎉'));

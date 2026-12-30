@@ -40,8 +40,8 @@ export default defineConfig(() => {
             }
             const base = (process.env.APP_URL || '').trim().replace(/\/$/, '');
             return html
-              .replace(/\/?__OG_IMAGE_URL__/g, base ? `${base}/og-santa-v3.jpg?v=3` : '/og-santa-v3.jpg?v=3')
-              .replace(/\/?__OG_PAGE_URL__/g, base ? `${base}/?v=3` : '/?v=3');
+              .replace(/\/?__OG_IMAGE_URL__/g, base ? `${base}/og-santa-v4.jpg?v=4` : '/og-santa-v4.jpg?v=4')
+              .replace(/\/?__OG_PAGE_URL__/g, base ? `${base}/?v=4` : '/?v=4');
           },
         },
       },
